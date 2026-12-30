@@ -2,7 +2,7 @@
 // Run it after build.sh, with the same toolchain on the PATH.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
@@ -95,12 +95,11 @@ The complete source code of this build, with its build scripts:
 
 zotlit-citeproc/build.sh there builds the module. The changed files and the commits that changed them are in provenance.json, and each commit gives its date. provenance.json also names each Haskell package with its version. Their source is at https://hackage.haskell.org/package/<name>-<version>, or at the address that cabal.project of the source code gives.
 
-The toolchain links these libraries into the module:
+The toolchain links these libraries into the module. The folder licenses holds their licences:
 
-- the GMP library, under the LGPL 3 or later, or the GPL 2 or later: https://gmplib.org
-- wasi-libc, under the MIT licence and others: https://github.com/WebAssembly/wasi-libc
-- compiler-rt and libc++ of LLVM, under the Apache License 2.0 with LLVM exceptions: https://github.com/llvm/llvm-project
-- libffi, under the MIT licence: https://github.com/libffi/libffi
+- the GMP library 6.3.0, under the LGPL 3 or later, or the GPL 2 or later: https://gmplib.org, with the patches of https://gitlab.haskell.org/ghc/gmp-tarballs
+- wasi-libc, under the MIT licence and others: https://github.com/haskell-wasm/wasi-libc/tree/951e93b336cb0ffac3ab2874640b70ed854fdf27
+- compiler-rt, libc++ and libc++abi of LLVM, under the Apache License 2.0 with LLVM exceptions: https://github.com/haskell-wasm/llvm-project/tree/abacb164cdfb155c778c9fd197682353415bce5b
 `;
 
 const manifest = {
@@ -117,6 +116,8 @@ rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir);
 copyFileSync(join(out, "module.wasm"), join(dir, "module.wasm"));
 for (const file of ["COPYING.md", "COPYRIGHT"]) copyFileSync(join(root, file), join(dir, file));
+// From the sources of the toolchain that flake.lock pins. Update them, and their versions in the notice, with it.
+cpSync(join(import.meta.dirname, "licenses"), join(dir, "licenses"), { recursive: true });
 const rule = "-".repeat(80);
 for (const [file, content] of Object.entries({
   "package.json": `${JSON.stringify(manifest, null, 2)}\n`,
