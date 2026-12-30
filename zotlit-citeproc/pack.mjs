@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { GMP, LLVM, WASI_LIBC } from "./licenses.mjs";
 
 const root = join(import.meta.dirname, "..");
 const out = resolve(process.argv[2] ?? join(import.meta.dirname, "out"));
@@ -97,9 +98,9 @@ zotlit-citeproc/build.sh there builds the module. The changed files and the comm
 
 The toolchain links these libraries into the module. The folder licenses holds their licences:
 
-- the GMP library 6.3.0, under the LGPL 3 or later, or the GPL 2 or later: https://gmplib.org, with the patches of https://gitlab.haskell.org/ghc/gmp-tarballs
-- wasi-libc, under the MIT licence and others: https://github.com/haskell-wasm/wasi-libc/tree/951e93b336cb0ffac3ab2874640b70ed854fdf27
-- compiler-rt, libc++ and libc++abi of LLVM, under the Apache License 2.0 with LLVM exceptions: https://github.com/haskell-wasm/llvm-project/tree/abacb164cdfb155c778c9fd197682353415bce5b
+- the GMP library ${GMP.version}, under the LGPL 3 or later, or the GPL 2 or later: https://gmplib.org, with the patches of https://gitlab.haskell.org/ghc/gmp-tarballs/-/tree/${GMP.commit}
+- wasi-libc, under the MIT licence and others: https://github.com/haskell-wasm/wasi-libc/tree/${WASI_LIBC}
+- compiler-rt, libc++ and libc++abi of LLVM, under the Apache License 2.0 with LLVM exceptions: https://github.com/haskell-wasm/llvm-project/tree/${LLVM}
 `;
 
 const manifest = {
@@ -116,7 +117,6 @@ rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir);
 copyFileSync(join(out, "module.wasm"), join(dir, "module.wasm"));
 for (const file of ["COPYING.md", "COPYRIGHT"]) copyFileSync(join(root, file), join(dir, file));
-// From the sources of the toolchain that flake.lock pins. Update them, and their versions in the notice, with it.
 cpSync(join(import.meta.dirname, "licenses"), join(dir, "licenses"), { recursive: true });
 const rule = "-".repeat(80);
 for (const [file, content] of Object.entries({

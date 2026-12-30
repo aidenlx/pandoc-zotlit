@@ -22,6 +22,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Compare the licence texts with their pinned sources
+        run: |
+          node zotlit-citeproc/licenses.mjs
+          changes="$(git status --porcelain --ignored zotlit-citeproc/licenses)"
+          [ -z "$changes" ] || { echo "$changes"; exit 1; }
       # Only the package store: a build on a dist folder with earlier work in it gives other bytes.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref_type == 'branch'
