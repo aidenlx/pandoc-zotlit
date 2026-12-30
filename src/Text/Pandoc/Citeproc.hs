@@ -6,6 +6,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Text.Pandoc.Citeproc
   ( processCitations,
+    processCitationsWith,
+    getStyle,
+    referencesFromCslJson,
+    referencesFromMeta,
     getReferences,
   )
 where
@@ -54,15 +58,23 @@ import System.FilePath (takeExtension)
 import Safe (lastMay, initSafe)
 
 processCitations  :: PandocMonad m => Pandoc -> m Pandoc
-processCitations (Pandoc meta bs) = do
-  style <- getStyle (Pandoc meta bs)
+processCitations doc@(Pandoc meta _) = do
+  style <- getStyle doc
+  mblang <- getCiteprocLang meta
+  refs <- getReferences (Just (Citeproc.mergeLocales mblang style)) doc
+  processCitationsWith style refs doc
+
+-- | 'processCitations' with a parsed style and with the references that the
+-- document cites, so that a caller can use both for more than one document.
+processCitationsWith :: PandocMonad m
+                     => Style Inlines -> [Reference Inlines] -> Pandoc -> m Pandoc
+processCitationsWith style refs' (Pandoc meta bs) = do
   mblang <- getCiteprocLang meta
   let locale = Citeproc.mergeLocales mblang style
 
   let addQuoteSpan (Quoted _ xs) = Span ("",["csl-quoted"],[]) xs
       addQuoteSpan x = x
-  refs <- map (walk addQuoteSpan) <$>
-          getReferences (Just locale) (Pandoc meta bs)
+  let refs = map (walk addQuoteSpan) refs'
 
   let otherIdsMap = foldr (\ref m ->
                              case T.words . extractText <$>
@@ -178,6 +190,17 @@ getStyle (Pandoc meta _) = do
 getCiteprocLang :: PandocMonad m => Meta -> m (Maybe Lang)
 getCiteprocLang meta = maybe (return Nothing) bcp47LangToIETF
   ((lookupMeta "lang" meta <|> lookupMeta "locale" meta) >>= metaValueToText)
+
+-- | The references of a CSL JSON bibliography.
+referencesFromCslJson :: ByteString -> Either String [Reference Inlines]
+referencesFromCslJson = fmap (map legacyDateRanges) . cslJsonToReferences
+
+-- | The references in the metadata.
+referencesFromMeta :: Meta -> [Reference Inlines]
+referencesFromMeta meta =
+  case lookupMeta "references" meta of
+    Just (MetaList rs) -> map legacyDateRanges $ mapMaybe metaValueToReference rs
+    _                  -> []
 
 -- | Get references defined inline in the metadata and via an external
 -- bibliography.  Only references that are actually cited in the document
