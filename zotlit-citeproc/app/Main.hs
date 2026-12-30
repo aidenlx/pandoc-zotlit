@@ -1,7 +1,8 @@
 {-# LANGUAGE OverloadedStrings, TemplateHaskell #-}
 -- The two calls of ZotLit's engine.ts, made through the pandoc library.
--- Mirrors Text.Pandoc.App.convertWithOpts' for the options that engine.ts sets. The blocks are those of the pandoc
--- program; the metadata is empty, because engine.ts reads only the blocks.
+-- Mirrors Text.Pandoc.App.convertWithOpts' for the options that engine.ts sets, without the Markdown reader: ZotLit reads
+-- the citations and gives the blocks. The blocks of the answer are those of the pandoc program; the metadata is empty,
+-- because engine.ts reads only the blocks.
 module Main where
 import qualified Control.Exception as E
 import qualified Data.ByteString as B
@@ -26,14 +27,12 @@ import Text.Pandoc.Citeproc (getStyle, processCitationsWith, referencesFromCslJs
 import Text.Pandoc.Walk (query, walk)
 import Text.Pandoc.Class
 import Text.Pandoc.Definition
-import qualified Text.Pandoc.Format as Format
 import Text.Pandoc.Logging
 import Text.Pandoc.Options
 import Text.Pandoc.Readers.CslJson (readCslJson)
-import Text.Pandoc.Readers.Markdown (readMarkdown)
 import Text.Pandoc.Shared (tabFilter)
 import Text.Pandoc.Translations (setTranslations)
-import Data.Aeson (encode)
+import Data.Aeson (eitherDecodeStrict', encode)
 import qualified Data.ByteString.Lazy as BL
 
 main :: IO ()
@@ -42,9 +41,6 @@ main = pure ()
 type CallPtr = Ptr CChar
 foreign export ccall renderBibliography :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
 foreign export ccall renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
-
-markdownReader :: Text
-markdownReader = "markdown+wikilinks_title_after_pipe-blank_before_blockquote-pandoc_title_block-yaml_metadata_block-simple_tables-multiline_tables"
 
 arg :: CallPtr -> Int -> IO (Maybe B.ByteString)
 arg p n | n < 0 = pure Nothing
@@ -72,24 +68,20 @@ renderBibliography ip il sp sl lp ll = respond $ do
     Pandoc meta _ <- readCslJson def . (: []) . (,) ("/stdin" :: FilePath) =<< source items
     pure (referenceList st mblang (referencesFromMeta meta))
 
+-- | The first argument is the JSON of [Block]: for each citation a Para with one Cite, as the Markdown reader makes it. The
+-- text of that Cite is not read; the text of a Cite inside a prefix or a suffix is, because citeproc formats only the outer
+-- one. citationNoteNum counts the citations as the reader does: the note styles need it.
 renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
-renderCitations tp tl ip il sp sl lp ll = respond $ do
-  Just txt <- arg tp tl
+renderCitations bp bl ip il sp sl lp ll = respond $ do
+  Just doc <- arg bp bl
   Just items <- arg ip il
   style <- arg sp sl
   lang <- fmap TE.decodeUtf8 <$> arg lp ll
   refs <- keep lastReferences items $
     either (E.throwIO . E.ErrorCall) pure (referencesFromCslJson items) >>= \rs -> rs <$ E.evaluate (length rs)
+  blocks <- either (E.throwIO . E.ErrorCall) pure (eitherDecodeStrict' doc)
   convert style lang $ \st _ -> do
-    flavor <- Format.parseFlavoredFormat markdownReader
-    exts <- Format.applyExtensionsDiff (Format.getExtensionsConfig (Format.formatName flavor)) flavor
-    t <- source txt
-    Pandoc meta blocks <- readMarkdown def
-      { readerStandalone = False, readerColumns = 72, readerTabStop = 4
-      , readerDefaultImageExtension = "", readerExtensions = exts
-      , readerAbbreviations = Set.fromList . filter (not . T.null) . T.lines $
-          TE.decodeUtf8 $(embedFile "../data/abbreviations") } [("/stdin" :: FilePath, t)]
-    let input = Pandoc (setMeta "suppress-bibliography" (MetaBool True) . withLang lang $ meta) blocks
+    let input = Pandoc (setMeta "suppress-bibliography" (MetaBool True) $ withLang lang mempty) blocks
         cited = query (\x -> case x of Cite cs _ -> Set.fromList (map citationId cs); _ -> mempty) input
         -- The list is dropped, but its sort keys decide the numbers and the year suffixes.
         st' = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
@@ -165,7 +157,7 @@ foreign export ccall warmUp :: IO ()
 warmUp :: IO ()
 warmUp = do
   let items = $(embedFile "data/warm-up.json")
-      cites = "[see *also* @a, {p. 3}, \"x\" and \\emph{y}; -@b] @c [chap. 2]"
+      cites = $(embedFile "data/warm-up-citations.json")
       with b g = BU.unsafeUseAsCStringLen b (uncurry g)
       none = -1
   with items $ \ip il -> with cites $ \cp cl -> do

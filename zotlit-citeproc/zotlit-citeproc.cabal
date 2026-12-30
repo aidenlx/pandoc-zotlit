@@ -3,7 +3,7 @@ name: zotlit-citeproc
 version: 0.1
 license: GPL-2.0-or-later
 build-type: Simple
-extra-source-files: data/warm-up.json
+extra-source-files: data/warm-up.json, data/warm-up-citations.json
 executable zotlit-citeproc
   main-is: Main.hs
   c-sources: cbits/snapshot.c
