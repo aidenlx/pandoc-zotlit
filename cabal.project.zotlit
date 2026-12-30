@@ -1,0 +1,11 @@
+-- The citation module of ZotLit: the project of the Pandoc release with our entry point. index-state is the commit time of
+-- the release tag, so that the solver takes the package versions of the official pandoc.wasm.
+import: cabal.project
+packages: zotlit-citeproc
+          zotlit-citeproc/skylighting-empty
+          https://hackage.haskell.org/package/emojis-0.1.7/emojis-0.1.7.tar.gz
+index-state: 2026-12-17T04:56:30Z
+jobs: 6
+semaphore: False
+package pandoc
+  flags: -embed_data_files
