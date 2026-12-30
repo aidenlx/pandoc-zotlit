@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # build.sh [out dir]: builds module.wasm of ZotLit from this checkout, in one command.
-# Needs GNU patch, alex 3.5 and happy 2 on the PATH, and the toolchain that flake.lock of this Pandoc release locks:
-#   ghc-wasm-meta ded427a58615ce21597f945af25c778f9107e5f7, FLAVOUR=9.14, in $GHC_WASM (default ~/.ghc-wasm).
+# Needs GNU patch, alex 3.5, happy 2 and the ghc-wasm-meta that flake.lock of this Pandoc release locks. Nix gives all of them:
+#   nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnupatch
+# Without Nix, setup.sh of that ghc-wasm-meta with FLAVOUR=9.14 puts the toolchain in $GHC_WASM (default ~/.ghc-wasm).
 # STORE = package store of cabal (an empty one gives a cold build). DIST = name of the dist folder.
 # SNAPSHOT=warm stores the started and warmed runtime in the module. WOPT = flags of wasm-opt.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; out="${1:-$here/out}"; mkdir -p "$out"; out="$(cd "$out" && pwd)"; cd "$here/.."
-set +u; . "${GHC_WASM:-$HOME/.ghc-wasm}/env"; set -u
+if ! command -v wasm32-wasi-cabal > /dev/null; then set +u; . "${GHC_WASM:-$HOME/.ghc-wasm}/env"; set -u; fi
 features="--mvp-features --enable-mutable-globals --enable-nontrapping-float-to-int --enable-simd --enable-bulk-memory --enable-bulk-memory-opt --enable-sign-ext --enable-reference-types --enable-multivalue --enable-extended-const --enable-call-indirect-overlong"
 dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations"
 step() { printf '%6ds  %s\n' $SECONDS "$1"; }
