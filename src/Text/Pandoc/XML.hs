@@ -26,11 +26,11 @@ module Text.Pandoc.XML ( escapeCharForXML,
                          html5Attributes,
                          rdfaAttributes ) where
 
-import Data.Char (isAscii, isSpace, ord, isLetter, isDigit)
+import Data.Char (chr, isAscii, isSpace, ord, isLetter, isDigit)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Commonmark.Entity (lookupEntity)
-import Text.HTML.TagSoup.Entity (htmlEntities)
+import Text.HTML.TagSoup.Entity (htmlEntities, lookupNamedEntity)
+import qualified Data.Text.Read as TR
 import Text.DocLayout
     ( ($$), nest, text, Doc, HasChars )
 import Text.Printf (printf)
@@ -182,6 +182,21 @@ escapeNCName t = case T.uncons t of
 
     escapeChar :: Char -> Text
     escapeChar = T.pack . printf "U%04X" . ord
+
+-- | 'Commonmark.Entity.lookupEntity' with the entity table of tagsoup. The two
+-- tables are equal, and tagsoup's is used above, so only one stays in the program.
+lookupEntity :: Text -> Maybe Text
+lookupEntity t = case T.uncons t of
+  Just ('#', n) -> case T.uncons n of
+    Just (x, h) | x == 'x' || x == 'X' -> number TR.hexadecimal h
+    _ -> number TR.decimal n
+  _ -> T.pack <$> lookupNamedEntity (T.unpack t)
+ where
+  number :: TR.Reader Integer -> Text -> Maybe Text
+  number reader s = case reader s of
+    Right (n, end) | T.null end || end == ";" -> Just . T.singleton $
+      if n < 1 || n > 0x10FFFF then '\xFFFD' else chr (fromInteger n)
+    _ -> Nothing
 
 -- | Unescapes XML entities
 fromEntities :: Text -> Text
