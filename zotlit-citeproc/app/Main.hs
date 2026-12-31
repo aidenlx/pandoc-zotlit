@@ -1,4 +1,4 @@
-{-# LANGUAGE OverloadedStrings, TemplateHaskell #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving, OverloadedStrings, TemplateHaskell #-}
 -- The two calls of ZotLit's engine.ts, made through the pandoc library.
 -- Mirrors Text.Pandoc.App.convertWithOpts' for the options that engine.ts sets, without the Markdown reader: ZotLit reads
 -- the citations and gives the blocks. The blocks of the answer are those of the pandoc program; the metadata is empty,
@@ -12,7 +12,8 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import Control.Monad.Except (MonadError, throwError)
+import Control.Monad.State.Strict (StateT, evalStateT, get, put)
 import Foreign
 import Foreign.C
 import Text.Collate.Lang (Lang (..), parseLang)
@@ -23,10 +24,11 @@ import qualified Data.Sequence as Seq
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Pandoc.Builder (Inlines, Many (..), setMeta)
 import qualified Text.Pandoc.Builder as PB
-import Text.Pandoc.Citeproc (getStyle, processCitationsWith, referencesFromCslJson, referencesFromMeta)
+import Text.Pandoc.Citeproc (processCitationsWith, referencesFromCslJson, referencesFromMeta)
 import Text.Pandoc.Walk (query, walk)
 import Text.Pandoc.Class
 import Text.Pandoc.Definition
+import Text.Pandoc.Error (PandocError (..))
 import Text.Pandoc.Logging
 import Text.Pandoc.Options
 import Text.Pandoc.Readers.CslJson (readCslJson)
@@ -88,17 +90,17 @@ renderCitations bp bl ip il sp sl lp ll = respond $ do
     Pandoc _ out <- processCitationsWith st' (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
     pure out
 
-source :: B.ByteString -> PandocPure Text
+source :: B.ByteString -> Render Text
 source = fmap (tabFilter 4 . T.filter (/= '\r')) . toTextM "/stdin"
 
 withLang :: Maybe Text -> Meta -> Meta
 withLang = maybe id (setMeta "lang" . MetaString)
 
--- | Runs a call in the state that the pandoc program sets up, and writes the document that it gives.
-convert :: Maybe B.ByteString -> Maybe Text -> (C.Style Inlines -> Maybe Lang -> PandocPure [Block]) -> IO B.ByteString
+convert :: Maybe B.ByteString -> Maybe Text -> (C.Style Inlines -> Maybe Lang -> Render [Block]) -> IO B.ByteString
 convert style lang act = do
-  st <- keep lastStyle style . run $
-    getStyle (Pandoc (maybe mempty (const (setMeta "csl" ("style.csl" :: Text) mempty)) style) [])
+  st <- keep lastStyle style . run $ do
+    xml <- maybe (toTextM "" $(embedFile "../data/default.csl")) (toTextM "style.csl") style
+    either (throwError . PandocAppError . C.prettyCiteprocError) pure =<< C.parseStyle (throwError . PandocResourceNotFound) xml
   blocks <- run $ do
     mblang <- case lang of
       Nothing -> Nothing <$ setTranslations (Lang "en" Nothing (Just "US") [] [] [])
@@ -107,16 +109,34 @@ convert style lang act = do
         Right l' -> Just l' <$ setTranslations l'
     act st mblang
   pure . BL.toStrict $ encode (Pandoc nullMeta blocks) <> "\n"
- where
-  run :: PandocPure a -> IO a
-  run m = either E.throwIO pure . runPure $ do
-    let file (n, c) = insertInFileTree n FileInfo{ infoFileMTime = posixSecondsToUTCTime 0, infoFileContents = c }
-    modifyPureState $ \s -> s { stFiles = foldr file mempty
-      (("data/data/default.csl", $(embedFile "../data/default.csl")) : [("style.csl", s') | Just s' <- [style]]) }
-    setVerbosity ERROR
-    setResourcePath ["."]
-    setInputFiles ["/stdin"]
-    m
+
+-- | PandocPure would link a file tree, and getStyle would link fetchItem, with the code for URLs, zip files, MIME types and globs.
+newtype Render a = Render (StateT CommonState (Either PandocError) a)
+  deriving (Functor, Applicative, Monad, MonadError PandocError)
+
+run :: Render a -> IO a
+run act = let Render m = setVerbosity ERROR >> act in either E.throwIO pure (evalStateT m def)
+
+instance PandocMonad Render where
+  getCommonState = Render get
+  putCommonState = Render . put
+  logOutput _ = pure ()
+  lookupEnv _ = noInput
+  getCurrentTime = noInput
+  getCurrentTimeZone = noInput
+  newStdGen = noInput
+  newUniqueHash = noInput
+  openURL _ = noInput
+  readFileLazy _ = noInput
+  readFileStrict _ = noInput
+  readStdinStrict = noInput
+  glob _ = noInput
+  fileExists _ = noInput
+  getDataFileName _ = noInput
+  getModificationTime _ = noInput
+
+noInput :: Render a
+noInput = throwError (PandocAppError "The citation module reads no files")
 
 -- | The part of 'Text.Pandoc.Citeproc.processCitations' that makes the reference list of a document with no text.
 referenceList :: C.Style Inlines -> Maybe Lang -> [C.Reference Inlines] -> [Block]
@@ -152,7 +172,7 @@ keep ref k make = readIORef ref >>= \held -> case held of
   Just (k', v) | k == k' -> pure v
   _ -> make >>= \v -> v <$ writeIORef ref (Just (k, v))
 
--- | Two small calls. They evaluate the constants that every call needs: reader tables, locale, collation.
+-- | Two small calls. The snapshot keeps what they evaluate: the default style, the locale, the collation tables.
 foreign export ccall warmUp :: IO ()
 warmUp :: IO ()
 warmUp = do

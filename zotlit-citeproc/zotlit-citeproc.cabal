@@ -9,6 +9,6 @@ executable zotlit-citeproc
   c-sources: cbits/snapshot.c
   hs-source-dirs: app
   default-language: Haskell2010
-  build-depends: base, aeson, pandoc, pandoc-types, bytestring, text, containers, file-embed, time, mtl, unicode-collation, citeproc
+  build-depends: base, aeson, pandoc, pandoc-types, bytestring, text, containers, file-embed, mtl, unicode-collation, citeproc
   ghc-options: -O1 -no-hs-main -optl-mexec-model=reactor
     "-optl-Wl,--export=hs_init_with_rtsopts,--export=hs_init,--export=malloc,--export=free,--export=renderBibliography,--export=renderCitations"
