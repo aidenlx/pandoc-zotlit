@@ -1,0 +1,30 @@
+--- a/src/Citeproc/Style.hs
++++ b/src/Citeproc/Style.hs
+@@ -22,17 +22,15 @@
+ -- in the style.  The locale specified by the first parameter
+ -- overrides the style's defaults when there is a conflict.
+ mergeLocales :: Maybe Lang -> Style a -> Locale
+-mergeLocales mblang style =
++mergeLocales mblang supplied =
+   mconcat stylelocales <> deflocale -- left-biased union
+  where
+-  getUSLocale = case getLocale (Lang "en" Nothing (Just"US") [] [] []) of
+-                  Right l -> l
+-                  Left _  -> mempty
++  -- ZotLit prepends the selected external fallback to the inline locales.
++  (deflocale, style) = case styleLocales supplied of
++    l:ls -> (l, supplied{ styleLocales = ls })
++    [] -> (mempty, supplied)
+   lang = fromMaybe (Lang "en" Nothing (Just"US") [] [] []) $
+               mblang <|> styleDefaultLocale (styleOptions style)
+-  deflocale = case getLocale lang of
+-                 Right l -> l
+-                 Left _  -> getUSLocale
+   primlang = getPrimaryDialect lang
+   stylelocales =  -- exact match to lang gets precedence
+                  [l | l <- styleLocales style
+--- a/src/Citeproc/Element.hs
++++ b/src/Citeproc/Element.hs
+@@ -52 +52 @@
+-    Right doc -> Right (X.docRoot doc)
++    Right doc -> Right $! X.copyElement (X.docRoot doc)

@@ -1,0 +1,14 @@
+<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text" page-range-format="chicago-16">
+  <macro name="entry">
+    <names variable="author"><name initialize-with=". " and="text"/></names>
+    <date variable="issued" form="text"/>
+    <text variable="title" quotes="true"/>
+    <label variable="page" form="short"/>
+    <text variable="page"/>
+  </macro>
+  <citation><layout><text macro="entry"/></layout></citation>
+  <bibliography>
+    <sort><key variable="author"/></sort>
+    <layout><text macro="entry"/></layout>
+  </bibliography>
+</style>
