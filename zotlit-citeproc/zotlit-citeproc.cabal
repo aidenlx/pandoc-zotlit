@@ -3,7 +3,22 @@ name: zotlit-citeproc
 version: 0.1
 license: GPL-2.0-or-later
 build-type: Simple
-extra-source-files: data/warm-up.json, data/warm-up-citations.json
+extra-source-files: data/warm-up.json, data/warm-up-citations.json, data/warm-up.csl
+flag external
+  default: False
+  manual: True
+flag full
+  default: False
+  manual: True
+flag baked
+  default: False
+  manual: True
+flag sync
+  default: False
+  manual: True
+flag jsffi
+  default: False
+  manual: True
 executable zotlit-citeproc
   main-is: Main.hs
   c-sources: cbits/snapshot.c
@@ -12,3 +27,17 @@ executable zotlit-citeproc
   build-depends: base, aeson, pandoc, pandoc-types, bytestring, text, containers, file-embed, time, mtl, unicode-collation, citeproc
   ghc-options: -O1 -no-hs-main -optl-mexec-model=reactor
     "-optl-Wl,--export=hs_init_with_rtsopts,--export=hs_init,--export=malloc,--export=free,--export=renderBibliography,--export=renderCitations"
+  if flag(external)
+    cpp-options: -DEXTERNAL
+    if flag(full)
+      cpp-options: -DFULL
+    if flag(baked)
+      cpp-options: -DBAKED
+    if flag(sync)
+      cpp-options: -DSYNC
+      c-sources: cbits/sync.c
+    else
+      if flag(jsffi)
+        cpp-options: -DJSFFI
+      else
+        ghc-options: -optl-Wl,--export=giveFile

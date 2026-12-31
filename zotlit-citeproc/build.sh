@@ -12,9 +12,34 @@ features="--mvp-features --enable-mutable-globals --enable-nontrapping-float-to-
 dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations"
 step() { printf '%6ds  %s\n' $SECONDS "$1"; }
 
-wasm32-wasi-cabal ${STORE:+--store-dir="$STORE"} build exe:zotlit-citeproc --project-file=cabal.project.zotlit --builddir="$dist" < /dev/null > "$out/cabal.log" 2>&1 || { tail -40 "$out/cabal.log"; exit 1; }
+project=cabal.project.zotlit
+if [ "${VARIANT:-mono}" != mono ]; then
+  src="$dist/citeproc-0.14.3"
+  tarball="$GHC_WASM/.cabal/packages/hackage.haskell.org/citeproc/0.14.3/citeproc-0.14.3.tar.gz"
+  if [ ! -f "$src/.patched" ] || [ "$here/external.patch" -nt "$src/.patched" ]; then
+    mkdir -p "$dist"
+    echo "4002f5afe06901b7c6fd52c5d6779e12939aa94a3a9044ad6ac8139c42b72e9b  $tarball" | shasum -a 256 -c -
+    tar xzf "$tarball" -C "$dist"
+    patch -d "$src" -p1 < "$here/external.patch"
+    touch "$src/.patched"
+  fi
+  flags=+external
+  case "$VARIANT" in
+    sync-full) flags="$flags +sync +full";;
+    two-full) flags="$flags +full"; calls="$calls giveFile";;
+    sync|jsffi) flags="$flags +$VARIANT";;
+    two*) calls="$calls giveFile"; if [ "$VARIANT" = two-baked ]; then flags="$flags +baked"; fi;;
+  esac
+  project=zotlit-citeproc/external.project
+  printf 'import: ../cabal.project.zotlit\npackages: %s\nconstraints: base-compat == 0.13.1, cookie == 0.4.6, hashable == 1.4.7.0, http-api-data == 0.5.1, text-iso8601 == 0.2.0.0\npackage zotlit-citeproc\n  flags: %s\n' "$src" "$flags" > "$project"
+fi
+wasm32-wasi-cabal ${STORE:+--store-dir="$STORE"} build exe:zotlit-citeproc --project-dir=. --project-file="$project" --builddir="$dist" < /dev/null > "$out/cabal.log" 2>&1 || { tail -40 "$out/cabal.log"; exit 1; }
 cp "$(find "$dist/build" -path '*/x/zotlit-citeproc/build/zotlit-citeproc/zotlit-citeproc.wasm')" "$out/1-linked.wasm"; step "GHC and wasm-ld"
 
+if [ "${VARIANT:-}" = jsffi ]; then
+  node "$GHC_WASM/wasm32-wasi-ghc/lib/post-link.mjs" -i "$out/1-linked.wasm" -o "$out/glue.mjs"
+  calls="$calls rts_schedulerLoop rts_promiseResolvePtr rts_promiseResolveUnit rts_promiseReject rts_promiseThrowTo rts_freeStablePtr"
+fi
 # The module does no input or output: the stubs answer its WASI imports, and only the calls of ZotLit stay exported.
 keep() { # <in> <out> <exports...>
   local from="$1" to="$2" graph='{"name":"host","root":true,"reaches":[' nodes="" n; shift 2

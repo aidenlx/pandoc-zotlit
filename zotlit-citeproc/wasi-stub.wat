@@ -2,9 +2,9 @@
 (module
   (import "main" "memory" (memory 1))
   (global $now (mut i64) (i64.const 1))
-  (func (export "environ_sizes_get") (param i32 i32) (result i32)
+  (func (export "environ_sizes_get") (export "args_sizes_get") (param i32 i32) (result i32)
     (i32.store (local.get 0) (i32.const 0)) (i32.store (local.get 1) (i32.const 0)) (i32.const 0))
-  (func (export "environ_get") (param i32 i32) (result i32) (i32.const 0))
+  (func (export "environ_get") (export "args_get") (param i32 i32) (result i32) (i32.const 0))
   ;; A clock that only moves forward: the RTS reads it for statistics and for its timer.
   (func (export "clock_time_get") (param i32 i64 i32) (result i32)
     (global.set $now (i64.add (global.get $now) (i64.const 1000)))
