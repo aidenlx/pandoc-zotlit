@@ -1,0 +1,637 @@
+diff --git a/src/Citeproc.hs b/src/Citeproc.hs
+index ed47492..adeef8b 100644
+--- a/src/Citeproc.hs
++++ b/src/Citeproc.hs
+@@ -7,6 +7,10 @@ module Citeproc
+        , module Citeproc.Style
+        , module Citeproc.Locale
+        , citeproc
++       , Session
++       , startSession
++       , renderCitations
++       , replay
+        , Result(..)
+        ) where
+ import Data.Bifunctor (second)
+@@ -34,22 +38,10 @@ citeproc opts style mblang refs citations =
+         , resultBibliography = rBibliography
+         , resultWarnings = warnings ++ noPrintedFormWarnings }
+  where
+-  rCitations = map ( trimR
+-                   . localizeQuotes locale
+-                   . movePunct
+-                   . renderOutput opts locale
+-                   ) citationOs
+-  rBibliography = map (second
+-                         ( trimR
+-                         . localizeQuotes locale
+-                         . movePunct
+-                         . renderOutput opts{ linkCitations = False } locale ))
+-                      bibliographyOs
+   locale = mergeLocales mblang style
+-  trimR = dropTextWhileEnd (== ' ')
+-  movePunct = case localePunctuationInQuote locale of
+-                Just True -> movePunctuationInsideQuotes
+-                _         -> id
++  rCitations = map (finish opts locale) citationOs
++  rBibliography = map (second (finish opts{ linkCitations = False } locale))
++                      bibliographyOs
+   (citationOs, bibliographyOs, warnings) =
+     evalStyle style mblang refs citations
+   noPrintedFormWarnings = Set.toList $ mconcat $
+@@ -67,3 +59,32 @@ citeproc opts style mblang refs citations =
+                                 (map (unItemId . citationItemId)
+                                   (citationItems citation))
+        else mempty
++
++finish :: CiteprocOutput a => CiteprocOptions -> Locale -> Output a -> a
++finish opts locale =
++  dropTextWhileEnd (== ' ') . localizeQuotes locale . movePunct .
++    renderOutput opts locale
++ where
++  movePunct = case localePunctuationInQuote locale of
++                Just True -> movePunctuationInsideQuotes
++                _         -> id
++
++-- | Keep a single style, language and set of rendering options per note.
++data Session a = Session (Style a) (Maybe Lang) (Output a -> a) (Memo a)
++
++startSession :: CiteprocOutput a
++             => CiteprocOptions -> Style a -> Maybe Lang -> Session a
++startSession opts style lang =
++  Session style lang (finish opts (mergeLocales lang style)) (newMemo style)
++
++-- | An unchanged serial means that the caller can keep the formatted text.
++renderCitations :: CiteprocOutput a
++                => [Reference a] -> [Citation a] -> Session a
++                -> ([(Int, a)], Session a)
++renderCitations refs citations (Session style lang format memo) =
++  let (out, next) = evalCitationsMemo format style lang refs citations memo
++  in (out, Session style lang format next)
++
++-- | Only for an isolated locator or label change at a one-based position.
++replay :: CiteprocOutput a => Session a -> Int -> Citation a -> Maybe a
++replay (Session style lang format memo) = replayOne format style lang memo
+diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
+index 07d22b7..2b6dfbb 100644
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -4,9 +4,16 @@
+ {-# LANGUAGE ScopedTypeVariables #-}
+ {-# LANGUAGE OverloadedStrings #-}
+ {-# LANGUAGE TupleSections #-}
++{-# LANGUAGE MagicHash #-}
+ module Citeproc.Eval
+-  ( evalStyle )
++  ( evalStyle
++  , Memo
++  , newMemo
++  , evalCitationsMemo
++  , replayOne
++  )
+ where
++import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
+ import Citeproc.Types
+ import Citeproc.Style (mergeLocales)
+ import qualified Citeproc.Unicode as Unicode
+@@ -51,8 +58,69 @@ data Context a =
+   , contextInBibliography      :: Bool
+   , contextSubstituteNamesForm :: Maybe NamesFormat
+   , contextNameFormat          :: NameFormat
++  , contextFinish              :: Maybe (Output a -> a)
+   }
+
++-- | What the last call of 'evalCitationsMemo' rendered. It belongs to one
++-- style, one language and one set of options.
++data Memo a =
++  Memo
++  { memoReferences   :: M.Map ItemId (Reference a) -- as the caller gave them
++  , memoCites        :: M.Map (Citation a) [(CiteDeps a, Cite a)]
++  , memoSortKeys     :: M.Map (Bool, ItemId) (Maybe (Val a), [SortKeyValue])
++  , memoNames        :: Maybe ([Name], M.Map Name NameHints)
++  , memoFrames       :: M.Map Int (PositionState, ReferenceMap a)
++  , memoSerial       :: Int
++  , memoUsesNumber   :: Bool
++  , memoUsesNoteNum  :: Bool
++  } deriving (Show)
++
++-- | Everything outside a citation that decides how it is rendered: for each
++-- item its positions, and of its reference what processing adds to it.
++type CiteDeps a = [([Position], Maybe (RefDeps a))]
++
++data RefDeps a =
++  RefDeps
++  { rdNumber     :: Maybe (Val a)
++  , rdNoteNumber :: Maybe (Val a)
++  , rdDisamb     :: Maybe DisambiguationData
++  } deriving (Show)
++
++-- | A rendered citation with what is derived from the rendering alone.
++data Cite a =
++  Cite
++  { citeSerial   :: Int
++  , citeOutput   :: Output a
++  , citeWarnings :: Set.Set Text
++  , citeDisamb   :: ~[DisambData]
++  , citeNames    :: ~[[Name]]
++  , citeFinal    :: ~a
++  } deriving (Show)
++
++newMemo :: Style a -> Memo a
++newMemo style = Memo M.empty M.empty M.empty Nothing M.empty 0
++  (uses "citation-number") (uses "first-reference-note-number")
++ where
++  -- Number changes only invalidate layouts that read those variables.
++  uses v = any (usesElement v) (layoutElements (styleCitation style)) ||
++           any (any (usesElement v)) (styleMacros style) ||
++           any (usesKey v) (layoutSortKeys (styleCitation style)) ||
++           any (any (usesKey v) . layoutSortKeys) (styleBibliography style)
++  usesKey v (SortKeyVariable _ k) = v == k
++  usesKey _ SortKeyMacro{} = False
++  usesElement v (Element e _) = case e of
++    EText (TextVariable _ k) -> v == k
++    EText _ -> False
++    EDate k _ _ _ -> v == k
++    ENumber k _ -> v == k
++    ELabel k _ _ -> v == k
++    ENames ks _ es -> v `elem` ks || any (usesElement v) es
++    EGroup _ es -> any (usesElement v) es
++    EChoose branches -> any (usesBranch v) branches
++  usesBranch v (_, cs, es) =
++    any (usesElement v) es ||
++    any (`elem` cs) [HasVariable v, IsNumeric v, IsUncertainDate v]
++
+ -- used internally for group elements, which
+ -- are skipped if (a) the group calls a variable
+ -- but (b) all of the variables called are empty.
+@@ -78,6 +146,9 @@ data EvalState a =
+   -- ^ tracks whether an identifier (DOI,PMCID,PMID,URL) has yet been used
+   , stateUsedTitle      :: Bool
+   -- ^ tracks whether the item title has yet been used
++  , stateMemoOld        :: Memo a
++  , stateMemo           :: Memo a
++  -- ^ holds only what this call used
+   } deriving (Show)
+
+
+@@ -105,14 +176,63 @@ evalStyle style mblang refs' citations =
+   (refs, refmap) = makeReferenceMap (refs' ++ extractItemData citations)
+   ((citationOs, bibliographyOs), warnings) =
+     evalRWS (evalCitationsAndBibliography style refs citations)
+-      (initialContext style mblang)
+-      (initialState refmap)
+-
+-initialContext :: Style a -> Maybe Lang -> Context a
+-initialContext style mblang =
++      (initialContext Nothing style mblang)
++      (initialState (newMemo style) refmap)
++
++-- | The citations alone, each with a number that stays the same from call to
++-- call as long as its rendering does. What did not change since the call that
++-- gave the memo is not rendered again.
++evalCitationsMemo :: CiteprocOutput a
++                  => (Output a -> a)
++                  -> Style a
++                  -> Maybe Lang
++                  -> [Reference a]
++                  -> [Citation a]
++                  -> Memo a
++                  -> ([(Int, a)], Memo a)
++evalCitationsMemo finish style mblang refs' citations memo =
++  ([(citeSerial c, citeFinal c) | c <- cites], memo')
++ where
++  (refs, refmap) = makeReferenceMap (refs' ++ extractItemData citations)
++  given = M.fromList [(referenceId ref, ref) | ref <- refs]
++  -- Drop added, removed and changed works before the next pass. A
++  -- removed entry can otherwise keep previous evaluation state alive.
++  prior = memoReferences memo
++  changed = M.keysSet (M.difference prior given) <>
++            M.keysSet (M.differenceWith unchangedRef given prior)
++  unchangedRef x y = if same x y then Nothing else Just x
++  unchanged iid = iid `Set.notMember` changed
++  previous = memo{ memoFrames = M.empty }
++  old | Set.null changed = previous
++      | otherwise = previous
++          { memoCites = M.filterWithKey
++              (\c _ -> all (unchanged . citationItemId) (citationItems c)) (memoCites memo)
++          , memoSortKeys = M.filterWithKey (\(_, iid) _ -> unchanged iid) (memoSortKeys memo) }
++  (cites, st, _) =
++    runRWS (do (bibIds, sorted) <- prepareCitations style refs citations
++               disambiguateCitations style bibIds sorted)
++      (initialContext (Just (finish . finalizeCitation style . collapse)) style mblang)
++      (initialState old refmap)
++  collapse o = headDef o (collapseCitations style [o])
++  memo' = (stateMemo st){ memoReferences = given }
++
++-- | Equality that first looks whether both are one object.
++same :: Eq a => a -> a -> Bool
++same x y = x `seq` y `seq` (isTrue# (reallyUnsafePtrEquality# x y) || x == y)
++
++sameDisamb :: Maybe DisambiguationData -> Maybe DisambiguationData -> Bool
++sameDisamb Nothing Nothing = True
++sameDisamb (Just a) (Just b) =
++  disambYearSuffix a == disambYearSuffix b && disambEtAlNames a == disambEtAlNames b &&
++  disambCondition a == disambCondition b && same (disambNameMap a) (disambNameMap b)
++sameDisamb _ _ = False
++
++initialContext :: Maybe (Output a -> a) -> Style a -> Maybe Lang -> Context a
++initialContext finish style mblang =
+   Context
+   { contextLocale              = mergeLocales mblang style
+-  , contextCollate             = compSortKeyValues (Unicode.comp mblang)
++  , contextCollate             = compSortKeyValues $
++      Unicode.comp (mblang <|> styleDefaultLocale (styleOptions style))
+   , contextAbbreviations       = styleAbbreviations style
+   , contextStyleOptions        = styleOptions style
+   , contextMacros              = styleMacros style
+@@ -124,10 +244,11 @@ initialContext style mblang =
+   , contextInBibliography      = False
+   , contextSubstituteNamesForm = Nothing
+   , contextNameFormat          = styleNameFormat (styleOptions style)
++  , contextFinish              = finish
+   }
+
+-initialState :: ReferenceMap a -> EvalState a
+-initialState refmap =
++initialState :: Memo a -> ReferenceMap a -> EvalState a
++initialState memo refmap =
+   EvalState
+   { stateVarCount = VarCount 0 0
+   , stateLastCitedMap = mempty
+@@ -138,6 +259,9 @@ initialState refmap =
+   , stateUsedYearSuffix = False
+   , stateUsedIdentifier = False
+   , stateUsedTitle = False
++  , stateMemoOld = memo
++  , stateMemo = memo{ memoCites = M.empty, memoSortKeys = mempty
++                    , memoNames = Nothing, memoFrames = mempty }
+   }
+
+ -- | The main processing pipeline.  The order of the phases matters:
+@@ -150,14 +274,23 @@ evalCitationsAndBibliography :: CiteprocOutput a
+                              -> [Citation a]
+                              -> Eval a ([Output a], [(Text, Output a)])
+ evalCitationsAndBibliography style refs citations = do
++  (bibIds, sortedCitations) <- prepareCitations style refs citations
++  cs <- map citeOutput <$> disambiguateCitations style bibIds sortedCitations
++  let cs' = map (finalizeCitation style) (collapseCitations style cs)
++  bs <- evalBibliography style bibIds
++  return (cs', bs)
++
++prepareCitations :: CiteprocOutput a
++                 => Style a
++                 -> [Reference a]
++                 -> [Citation a]
++                 -> Eval a ([ItemId], [Citation a])
++prepareCitations style refs citations = do
+   let citeOrderIds = idsInCitationOrder refs citations
+   assignCitationNumbers citeOrderIds
+   bibIds <- sortBibliography style refs citeOrderIds
+   sortedCitations <- sortCitationItems style citations
+-  cs <- disambiguateCitations style bibIds sortedCitations
+-  let cs' = map (finalizeCitation style) (collapseCitations style cs)
+-  bs <- evalBibliography style bibIds
+-  return (cs', bs)
++  return (bibIds, sortedCitations)
+
+ -- | Reference ids ordered by first citation; uncited references
+ -- follow in their original order.
+@@ -206,7 +339,7 @@ sortBibliography style refs citeOrderIds =
+       let refIds = map referenceId refs
+       bibSortKeyMap <- M.fromList
+                 <$> mapM (\citeId ->
+-                            (citeId,) <$> evalSortKeys biblayout citeId)
++                            (citeId,) <$> evalSortKeysMemo True biblayout citeId)
+                          refIds
+       let sortedIds =
+             if null (layoutSortKeys biblayout)
+@@ -242,7 +375,7 @@ sortCitationItems style citations = do
+         concatMap (map citationItemId . citationItems) citations
+   sortKeyMap <-
+     foldM (\m citeId -> do
+-              sk <- evalSortKeys (styleCitation style) citeId
++              sk <- evalSortKeysMemo False (styleCitation style) citeId
+               return $ M.insert citeId sk m)
+            M.empty
+            citeIds
+@@ -494,15 +627,17 @@ type PositionState =
+ data RenderedCitation a =
+   RenderedCitation
+   { rcPositionState :: PositionState
+-  , rcOutput        :: Output a
+-  , rcDisambData    :: [DisambData]
++  , rcCite          :: Cite a
+   }
+
++rcDisambData :: RenderedCitation a -> [DisambData]
++rcDisambData = citeDisamb . rcCite
++
+ disambiguateCitations :: forall a . CiteprocOutput a
+                       => Style a
+                       -> [ItemId]
+                       -> [Citation a]
+-                      -> Eval a [Output a]
++                      -> Eval a [Cite a]
+ disambiguateCitations style bibIds citations = do
+   refs <- unReferenceMap <$> gets stateRefMap
+   let refIds = M.keys refs
+@@ -531,13 +666,12 @@ disambiguateCitations style bibIds citations = do
+   -- note that citations must go first, and order must be preserved:
+   -- we use a "basic item" that strips off prefixes, suffixes, locators
+   let citations' = map cleanCitation citations ++ ghostCitations
+-  allCites <- renderAll citations'
++  allCites <- renderAll False citations'
+
+   mblang <- asks (localeLanguage . contextLocale)
+   styleOpts <- asks contextStyleOptions
+   let strategy = styleDisambiguation styleOpts
+-  let allNameGroups = [ns | Tagged (TagNames _ _ ns) _ <-
+-                              concatMap (universe . rcOutput) allCites]
++  let allNameGroups = concatMap (citeNames . rcCite) allCites
+   let allNames = nubOrd $ concat allNameGroups
+   let primaryNames = nubOrd $ concatMap (take 1) allNameGroups
+   allCites' <-
+@@ -555,12 +689,9 @@ disambiguateCitations style bibIds citations = do
+            -- ambiguous with each other.  See
+            -- disambiguate_PrimaryNameWithNonDroppingParticle.txt.
+            let shortName v = (nameNonDroppingParticle v, nameFamily v)
+-           let familyNames = nubOrd [shortName v | v <- relevantNames
+-                                                 , isJust (nameFamily v)]
+-           let grps = map (\name ->
+-                             [v | v <- relevantNames
+-                                , shortName v == name])
+-                          familyNames
++           let grps = M.elems $ M.fromListWith (flip (++))
++                        [(shortName v, [v]) | v <- relevantNames
++                                            , isJust (nameFamily v)]
+            let toHint names name =
+                   if any (initialsMatch mblang name) (filter (/= name) names)
+                      then
+@@ -574,7 +705,7 @@ disambiguateCitations style bibIds citations = do
+                          PrimaryNameWithInitials -> Just AddInitialsIfPrimary
+                          PrimaryName             -> Just AddInitialsIfPrimary
+                          _                       -> Just AddInitials
+-           let namesMap = mconcat $ map
++           let newNamesMap = mconcat $ map
+                   (\names -> if length names > 1
+                                  then foldr
+                                     (\name ->
+@@ -584,7 +715,14 @@ disambiguateCitations style bibIds citations = do
+                                     mempty
+                                     names
+                                  else mempty) grps
+-           -- use this same names map for every citation
++           -- use this same names map for every citation, and the one object from
++           -- call to call, so that comparing it is free
++           held <- gets (memoNames . stateMemoOld)
++           let namesMap = case held of
++                 Just (names, m) | names == relevantNames -> m
++                 _ -> newNamesMap
++           modify $ \st -> st{ stateMemo = (stateMemo st)
++                                 { memoNames = Just (relevantNames, namesMap) } }
+            modify $ \st ->
+               st{ stateRefMap = ReferenceMap $
+                    foldr
+@@ -593,7 +731,7 @@ disambiguateCitations style bibIds citations = do
+                      (unReferenceMap $ stateRefMap st)
+                      refIds }
+            -- redo citations
+-           renderAll citations'
++           renderAll False citations'
+
+   disambStates <- getDisambStates
+   case groupAmbiguities (concatMap rcDisambData allCites') of
+@@ -604,29 +742,30 @@ disambiguateCitations style bibIds citations = do
+
+  where
+
+-  renderCitations :: [Citation a] -> Eval a [Output a]
+-  renderCitations cs = map rcOutput <$> renderAll cs
+-
+-  renderedCitation :: PositionState -> Output a -> RenderedCitation a
+-  renderedCitation posState result =
+-    RenderedCitation posState result
+-      (map toDisambData (extractTagItems [result]))
++  renderCitations :: [Citation a] -> Eval a [Cite a]
++  renderCitations cs = map rcCite <$> renderAll True cs
+
+   -- Render citations, capturing for each one the position-tracking
+   -- state in effect just before it is rendered.  This state depends
+   -- only on the citation structure, which never changes during
+   -- disambiguation, so a captured snapshot allows the citation to be
+   -- re-rendered individually in a later pass (see refreshCitations).
+-  renderAll :: [Citation a] -> Eval a [RenderedCitation a]
+-  renderAll cs =
++  renderAll :: Bool -> [Citation a] -> Eval a [RenderedCitation a]
++  renderAll final cs =
+     withRWST (\ctx st -> (ctx,
+                           st { stateLastCitedMap = mempty
+                              , stateNoteMap = mempty })) $
+      mapM (\(num, citation) -> do
+              posState <- gets $ \st -> (stateLastCitedMap st,
+                                         stateNoteMap st)
+-             result <- evalLayout (styleCitation style) (num, citation)
+-             return $ renderedCitation posState result)
++             session <- asks (isJust . contextFinish)
++             when (final && session) $ modify $ \st ->
++               let m = stateMemo st
++                   refs = stateRefMap st
++                   frames = M.insert num (posState, refs) (memoFrames m)
++               in refs `seq` st{ stateMemo = m{ memoFrames = frames } }
++             result <- evalCite (styleCitation style) (num, citation)
++             return $ RenderedCitation posState result)
+           (zip [1..] cs)
+
+   -- referenceDisambiguation for each reference; a change in these is
+@@ -649,7 +788,7 @@ disambiguateCitations style bibIds citations = do
+     newDisambs <- getDisambStates
+     let changed = M.keysSet $
+           M.differenceWith
+-            (\new old -> if new == old then Nothing else Just new)
++            (\new old -> if sameDisamb new old then Nothing else Just new)
+             newDisambs prevDisambs
+     let isAffected = any ((`Set.member` changed) . citationItemId)
+                       . citationItems
+@@ -659,8 +798,8 @@ disambiguateCitations style bibIds citations = do
+               result <- withRWST
+                 (\ctx st -> (ctx, st{ stateLastCitedMap = lastCited
+                                     , stateNoteMap = noteMap })) $
+-                evalLayout (styleCitation style) (num, citation)
+-              return $ renderedCitation posState result
++                evalCite (styleCitation style) (num, citation)
++              return $ RenderedCitation posState result
+           | otherwise = return cached
+     rendered' <- mapM rerender (zip3 [1..] cs rendered)
+     return (rendered', newDisambs)
+@@ -1325,6 +1464,102 @@ dateToText = mconcat . map (T.pack . go . coerce) . dateParts
+     | otherwise = printf "P%09d" y
+
+
++-- | 'evalLayout' for a citation of the document, through the memo.
++evalCite :: CiteprocOutput a => Layout a -> (Int, Citation a) -> Eval a (Cite a)
++evalCite layout input = do
++  finish <- asks contextFinish
++  case finish of
++    Nothing -> renderCite (const mempty) 0 layout input
++    Just f -> cachedCite f layout input
++
++renderCite :: CiteprocOutput a => (Output a -> a) -> Int -> Layout a
++           -> (Int, Citation a) -> Eval a (Cite a)
++renderCite finish serial layout input = do
++  (o, warnings) <- listen $ evalLayout layout input
++  return Cite{ citeSerial = serial
++             , citeOutput = o
++             , citeWarnings = warnings
++             , citeDisamb = map toDisambData (extractTagItems [o])
++             , citeNames = [ns | Tagged (TagNames _ _ ns) _ <- universe o]
++             , citeFinal = finish o }
++
++cachedCite :: CiteprocOutput a => (Output a -> a) -> Layout a
++           -> (Int, Citation a) -> Eval a (Cite a)
++cachedCite finish layout (citationGroupNumber, citation) = do
++  before <- get
++  when (citationResetPosition citation) $
++    modify $ \st -> st{ stateLastCitedMap = mempty
++                      , stateNoteMap = mempty }
++  let positionsInCitation = itemPositions citation
++  let Memo{ memoUsesNumber = usesNumber
++          , memoUsesNoteNum = usesNoteNum } = stateMemo before
++  -- Advance the position maps on a hit. A miss restores the input state.
++  deps <- mapM (\(positionInCitation, item) -> do
++                  position <- getPosition citationGroupNumber (citationNoteNumber citation)
++                                item positionInCitation
++                  ref <- gets (lookupReference (citationItemId item) . stateRefMap)
++                  updateRefMap citationGroupNumber citation item
++                  updateLastCitedMap citationGroupNumber positionInCitation citation item
++                  let var used v r' = if used then M.lookup v (referenceVariables r') else Nothing
++                  return (position, fmap (\r' -> RefDeps
++                            (var usesNumber "citation-number" r')
++                            (var usesNoteNum "first-reference-note-number" r')
++                            (referenceDisambiguation r')) ref))
++               (zip positionsInCitation (citationItems citation))
++  -- a note number acts only through positions and the first note number
++  let key = citation{ citationId = Nothing, citationNoteNumber = Nothing }
++  let find' m = lookupDeps deps (M.findWithDefault [] key (memoCites m))
++  case find' (stateMemo before) of
++    Just cite -> cite <$ tell (citeWarnings cite)
++    Nothing -> do
++      cite <- case find' (stateMemoOld before) of
++        Just cite -> cite <$ tell (citeWarnings cite)
++        Nothing -> do
++          put before
++          serial <- gets (memoSerial . stateMemo)
++          modify $ \st -> st{ stateMemo = (stateMemo st){ memoSerial = serial + 1 } }
++          renderCite finish serial layout (citationGroupNumber, citation)
++      modify $ \st -> st{ stateMemo = (stateMemo st)
++        { memoCites = M.insertWith (++) key [(deps, cite)] (memoCites (stateMemo st)) } }
++      return cite
++
++lookupDeps :: Eq a => CiteDeps a -> [(CiteDeps a, Cite a)] -> Maybe (Cite a)
++lookupDeps deps entries =
++  listToMaybe [cite | (deps', cite) <- entries, and (zipWith sameDeps deps deps')]
++ where
++  sameDeps (p, Just a) (q, Just b) =
++    p == q && rdNumber a == rdNumber b && rdNoteNumber a == rdNoteNumber b &&
++    sameDisamb (rdDisamb a) (rdDisamb b)
++  sameDeps (p, Nothing) (q, Nothing) = p == q
++  sameDeps _ _ = False
++
++evalSortKeysMemo :: CiteprocOutput a => Bool -> Layout a -> ItemId -> Eval a [SortKeyValue]
++evalSortKeysMemo inBibliography layout citeId = do
++  session <- asks (isJust . contextFinish)
++  if session then cachedSortKeys inBibliography layout citeId
++             else evalSortKeys layout citeId
++
++cachedSortKeys :: CiteprocOutput a => Bool -> Layout a -> ItemId -> Eval a [SortKeyValue]
++cachedSortKeys inBibliography layout citeId = do
++  Memo{ memoSortKeys = held } <- gets stateMemoOld
++  usesNumber <- gets (memoUsesNumber . stateMemo)
++  ref <- gets (lookupReference citeId . stateRefMap)
++  let number = if usesNumber
++                  then ref >>= M.lookup "citation-number" . referenceVariables
++                  else Nothing
++  keys <- case M.lookup (inBibliography, citeId) held of
++            Just (number', keys) | number == number' -> return keys
++            _ -> evalSortKeys layout citeId
++  modify $ \st -> st{ stateMemo = (stateMemo st)
++    { memoSortKeys = M.insert (inBibliography, citeId) (number, keys)
++                       (memoSortKeys (stateMemo st)) } }
++  return keys
++
++itemPositions :: Citation a -> [Int]
++itemPositions citation = case citationItems citation of
++  (c:_) | citationItemType c == AuthorOnly -> [0..]
++  _ -> [1..]
++
+ evalLayout :: CiteprocOutput a
+             => Layout a
+             -> (Int, Citation a)
+@@ -1338,10 +1573,7 @@ evalLayout layout (citationGroupNumber, citation) = local
+   -- correctly in a citation starting with an author-only:
+   -- the combination AuthorOnly [SuppressAuthor] should not
+   -- count against a later Ibid citation.
+-  let positionsInCitation =
+-        case citationItems citation of
+-          (c:_) | citationItemType c == AuthorOnly -> [0..]
+-          _ -> [1..]
++  let positionsInCitation = itemPositions citation
+
+   let addCitationAffixes =
+           maybe id (\pref xs ->
+@@ -3135,3 +3367,12 @@ eitherToMaybe :: Either a b -> Maybe b
+ eitherToMaybe (Left _) = Nothing
+ eitherToMaybe (Right x) = Just x
+
++
++replayOne :: CiteprocOutput a => (Output a -> a) -> Style a -> Maybe Lang
++          -> Memo a -> Int -> Citation a -> Maybe a
++replayOne finish style lang memo num citation = do
++  ((lastCited, notes), refs) <- M.lookup num (memoFrames memo)
++  let st = (initialState memo refs){ stateLastCitedMap = lastCited, stateNoteMap = notes }
++      (out, _) = evalRWS (evalLayout (styleCitation style) (num, citation))
++                    (initialContext Nothing style lang) st
++  pure $ finish $ finalizeCitation style $ headDef out (collapseCitations style [out])
+diff --git a/src/Citeproc/Unicode.hs b/src/Citeproc/Unicode.hs
+index 70d19bb..176b001 100644
+--- a/src/Citeproc/Unicode.hs
++++ b/src/Citeproc/Unicode.hs
+@@ -15,11 +15,13 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
+ import qualified Data.Text.ICU as ICU
+ import qualified Data.Text.ICU.Collate as ICUC
+ #else
+-import qualified Text.Collate as U
++import qualified Data.ByteString.Unsafe as BS
++import qualified Data.Text.Encoding as TE
++import Foreign.C (CInt(..), CString)
++import System.IO.Unsafe (unsafePerformIO)
+ #endif
+ import Data.Text (Text)
+ import qualified Data.Text as T
+-import Data.Maybe (fromMaybe)
+
+ #ifdef MIN_VERSION_text_icu
+ toICULocale :: Maybe Lang -> ICU.LocaleName
+@@ -64,12 +66,16 @@ comp mblang = ICU.collate collator
+           Just "noignore" -> ICUC.NonIgnorable
+           _ -> ICUC.Shifted
+ #else
+-comp mblang = U.collate coll
++-- The host must provide a synchronous, deterministic comparison for each
++-- language. The pointers are valid only for the duration of this call.
++comp lang a b = unsafePerformIO $
++  withText a $ \pa na -> withText b $ \pb nb ->
++  withText (maybe "en-US" renderLang lang) $ \pl nl ->
++    (\n -> compare n 0) <$> hostCompare pa na pb nb pl nl
+  where
+-  lang = fromMaybe (Lang "" Nothing Nothing [] [] []) mblang
+-  coll = case lookup "u" (langExtensions lang) >>= lookup "ka" of
+-           -- default to Shifted variable weighting, unless a variable
+-           -- weighting is explicitly specified with the ka keyword:
+-           Nothing -> U.setVariableWeighting U.Shifted $ U.collatorFor lang
+-           Just _  -> U.collatorFor lang
++  withText t f = BS.unsafeUseAsCStringLen (TE.encodeUtf8 t) $
++    \(p, n) -> f p (fromIntegral n)
++
++foreign import ccall unsafe "host_compare" hostCompare ::
++  CString -> CInt -> CString -> CInt -> CString -> CInt -> IO CInt
+ #endif

@@ -9,7 +9,7 @@ curl -fsSL "https://hackage.haskell.org/package/$pkg/$pkg.tar.gz" -o upstream.ta
 echo "4002f5afe06901b7c6fd52c5d6779e12939aa94a3a9044ad6ac8139c42b72e9b  upstream.tar.gz" | shasum -a 256 -c -
 tar -xzf upstream.tar.gz
 cd "$pkg"
-for file in "$here"/citeproc-patches/*.patch; do patch -p1 < "$file"; done
+for file in "$here"/citeproc-patches/*.patch "$@"; do patch -p1 < "$file"; done
 
 # Cabal keys its store on the tarball bytes, so fix the archive time to the release.
 git init -q .

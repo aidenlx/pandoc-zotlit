@@ -1,13 +1,16 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving, OverloadedStrings, TemplateHaskell #-}
--- The two calls of ZotLit's engine.ts, made through the pandoc library.
+-- The calls of ZotLit's engine.ts, made through the pandoc library.
 -- Mirrors Text.Pandoc.App.convertWithOpts' for the options that engine.ts sets, without the Markdown reader: ZotLit reads
 -- the citations and gives the blocks. The blocks of the answer are those of the pandoc program; the metadata is empty,
 -- because engine.ts reads only the blocks.
 module Main where
 import qualified Control.Exception as E
+import Control.Monad (guard, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as BU
 import Data.FileEmbed (embedFile)
+import qualified Data.Foldable as F
+import qualified Data.Map as M
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text (Text)
@@ -24,7 +27,9 @@ import qualified Data.Sequence as Seq
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Pandoc.Builder (Inlines, Many (..), setMeta)
 import qualified Text.Pandoc.Builder as PB
-import Text.Pandoc.Citeproc (processCitationsWith, referencesFromCslJson, referencesFromMeta)
+import Text.Pandoc.Citeproc
+  (getCitations, getCiteprocLang, insertCitations, otherIds, prepareReferences,
+   processCitationsWith, referencesFromCslJson, referencesFromMeta, removeQuoteSpan)
 import Text.Pandoc.Walk (query, walk)
 import Text.Pandoc.Class
 import Text.Pandoc.Definition
@@ -89,8 +94,8 @@ renderCitations bp bl ip il sp sl lp ll mode = respond $ do
   style <- arg sp sl
   lang <- fmap TE.decodeUtf8 <$> arg lp ll
   refs <- keep lastReferences items $
-    either (E.throwIO . E.ErrorCall) pure (referencesFromCslJson items) >>= \rs -> rs <$ E.evaluate (length rs)
-  blocks <- either (E.throwIO . E.ErrorCall) pure (eitherDecodeStrict' doc)
+    decodeRefs items >>= \rs -> rs <$ E.evaluate (length rs)
+  blocks <- decodeBlocks doc
   convert style lang $ \st _ -> do
     let meta = withLang lang mempty
         emptyEntries = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
@@ -99,9 +104,166 @@ renderCitations bp bl ip il sp sl lp ll mode = respond $ do
           FullList -> (st, meta)
           EntryOrder -> (emptyEntries, meta)
         input = Pandoc meta' blocks
-        cited = query (\x -> case x of Cite cs _ -> Set.fromList (map citationId cs); _ -> mempty) input
-    Pandoc _ out <- processCitationsWith style' (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
+    Pandoc _ out <- processCitationsWith style' (citedReferences input refs) input
     pure out
+
+citedReferences :: Pandoc -> [C.Reference Inlines] -> [C.Reference Inlines]
+citedReferences input = filter ((`Set.member` cited) . C.unItemId . C.referenceId)
+ where
+  cited = query ids input
+  ids (Cite cs _) = Set.fromList (map citationId cs)
+  ids _ = mempty
+
+-- One open note per module. The first splice renders the initial document.
+data Session = Session
+  { sStyle :: C.Style Inlines
+  , sLocale :: C.Locale
+  , sEngine :: C.Session Inlines
+  , sRefs :: [C.Reference Inlines]
+  , sOther :: M.Map Text C.ItemId
+  , sBlocks :: !(Seq.Seq Block)
+  , sAnswers :: !(Seq.Seq Answer)
+  }
+
+data Answer = Answer
+  { groups :: [C.Citation Inlines]
+  , inlines :: [Inline]
+  , position :: !Int
+  , serials :: Maybe [Int]
+  }
+
+session :: IORef (Maybe Session)
+session = unsafePerformIO (newIORef Nothing)
+{-# NOINLINE session #-}
+
+saveSession :: Session -> IO ()
+saveSession s = s `seq` writeIORef session (Just s)
+
+foreign export ccall openSession ::
+  CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
+foreign export ccall editSession ::
+  Int -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
+
+decodeBlocks :: B.ByteString -> IO [Block]
+decodeBlocks = either (E.throwIO . E.ErrorCall) pure . eitherDecodeStrict'
+
+decodeRefs :: B.ByteString -> IO [C.Reference Inlines]
+decodeRefs = either (E.throwIO . E.ErrorCall) pure . referencesFromCslJson
+
+openSession :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int
+            -> CallPtr -> Int -> IO CallPtr
+openSession bp bl ip il sp sl lp ll = respond $ do
+  writeIORef session Nothing
+  Just doc <- arg bp bl
+  Just items <- arg ip il
+  st <- parsedStyle =<< arg sp sl
+  lang <- fmap TE.decodeUtf8 <$> arg lp ll
+  mblang <- run (getCiteprocLang (withLang lang mempty))
+  blocks <- decodeBlocks doc
+  refs <- prepareReferences <$> decodeRefs items
+  let opts = C.defaultCiteprocOptions { C.linkCitations = False
+                                      , C.linkBibliography = True }
+      s = Session st (C.mergeLocales mblang st) (C.startSession opts st mblang)
+                  refs M.empty (Seq.fromList blocks) Seq.empty
+  saveSession s
+  pure "{}"
+
+editSession :: Int -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
+editSession at out bp bl ip il shift = respond $ do
+  s <- maybe (E.throwIO (E.ErrorCall "No open citation session")) pure
+       =<< readIORef session
+  let size = Seq.length (sBlocks s)
+  when (at < 0 || at > size || out < 0 || out > size - at) $
+    E.throwIO (E.ErrorCall "Invalid citation range")
+  inserted <- maybe (pure []) decodeBlocks =<< arg bp bl
+  added <- maybe (pure []) decodeRefs =<< arg ip il
+  let (next, changes) = case (out, shift, inserted, added) of
+        (1, 0, [b], []) | Just a <- localEdit s at b ->
+          (s { sBlocks = Seq.update at b (sBlocks s)
+             , sAnswers = Seq.update at a (sAnswers s) }, [(at, inlines a)])
+        _ -> fullEdit s at out shift inserted (prepareReferences added)
+  bytes <- E.evaluate (BL.toStrict (encode changes))
+  saveSession next
+  pure bytes
+
+citations :: Session -> Block -> [C.Citation Inlines]
+citations s b = getCitations (sLocale s) (sOther s) (Pandoc nullMeta [b])
+
+formatted :: Session -> Block -> [Inlines] -> [Inline]
+formatted s b values =
+  case walk removeQuoteSpan $
+       insertCitations (sStyle s) (sLocale s) values (Pandoc nullMeta [b]) of
+    Pandoc _ [Para [Cite _ ils]] -> ils
+    Pandoc _ [Para ils] -> ils
+    _ -> error "Expected a citation paragraph"
+
+-- Only the next group can inspect this locator to decide ibid. A change
+-- of work, note number, prefix, suffix or citation mode needs a full pass.
+localEdit :: Session -> Int -> Block -> Maybe Answer
+localEdit s at b = do
+  old <- Seq.lookup at (sAnswers s)
+  Para [Cite before _] <- Seq.lookup at (sBlocks s)
+  Para [Cite after _] <- pure b
+  -- Two source IDs can resolve to the same work through other-ids.
+  guard (map citationId before == map citationId after)
+  [a] <- pure (groups old)
+  [c] <- pure (citations s b)
+  if a == c then pure old else do
+    [i] <- pure (C.citationItems a)
+    [j] <- pure (C.citationItems c)
+    let changed = i { C.citationItemLabel = C.citationItemLabel j
+                    , C.citationItemLocator = C.citationItemLocator j }
+        adjacent = [C.citationItemId k
+                   | Just next <- [Seq.lookup (at + 1) (sAnswers s)]
+                   , g <- groups next, k <- C.citationItems g]
+    guard (a { C.citationItems = [changed] } == c)
+    guard (C.citationItemId i `notElem` adjacent)
+    value <- C.replay (sEngine s) (position old) c
+    pure (Answer [c] (formatted s b [value]) (position old) Nothing)
+
+fullEdit :: Session -> Int -> Int -> Int -> [Block] -> [C.Reference Inlines]
+         -> (Session, [(Int, [Inline])])
+fullEdit s at out shift inserted added =
+  (next { sEngine = engine, sAnswers = Seq.fromList answers }, changes)
+ where
+  (before, rest) = Seq.splitAt at (sBlocks s)
+  later = Seq.drop out rest
+  blocks = before Seq.>< Seq.fromList inserted Seq.><
+           (if shift == 0 then later else fmap (walk renumber) later)
+  renumber (Cite cs ils) = Cite (map bump cs) ils
+  renumber x = x
+  bump c = c { citationNoteNum = citationNoteNum c + shift }
+  updates = M.fromList [(C.referenceId r, r) | r <- added]
+  known = Set.fromList (map C.referenceId (sRefs s))
+  refs | null added = sRefs s
+       | otherwise = [M.findWithDefault r (C.referenceId r) updates | r <- sRefs s]
+                   ++ filter ((`Set.notMember` known) . C.referenceId) added
+  bs = F.toList blocks
+  used = citedReferences (Pandoc nullMeta bs) refs
+  next = s { sBlocks = blocks, sRefs = refs, sOther = otherIds used
+           , sAnswers = Seq.empty }
+  -- Align the old answers with the host splice. An inserted slot needs
+  -- an answer even if its text is identical to the deleted text.
+  previous = map Just (F.toList (sAnswers s))
+  aligned = take at previous ++ replicate (length inserted) Nothing
+            ++ drop (at + out) previous ++ repeat Nothing
+  reuse = shift == 0 && sOther next == sOther s
+  parse _ (Just old) | reuse = groups old
+  parse b _ = citations next b
+  placed = zipWith parse bs aligned
+  (results, engine) = C.renderCitations used (concat placed) (sEngine s)
+  answers = collect 1 (zip3 bs placed aligned) results
+  collect _ [] _ = []
+  collect n ((b, cs, old):xs) rs =
+    let count = length cs
+        (here, more) = splitAt count rs
+        ids = map fst here
+        text = case old of
+          Just a | serials a == Just ids -> inlines a
+          _ -> formatted next b (map snd here)
+    in Answer cs text n (Just ids) : collect (n + count) xs more
+  changes = [(n, inlines a) | (n, a, old) <- zip3 [0..] answers aligned
+                             , Just (inlines a) /= fmap inlines old]
 
 source :: B.ByteString -> Render Text
 source = fmap (tabFilter 4 . T.filter (/= '\r')) . toTextM "/stdin"
@@ -111,9 +273,7 @@ withLang = maybe id (setMeta "lang" . MetaString)
 
 convert :: Maybe B.ByteString -> Maybe Text -> (C.Style Inlines -> Maybe Lang -> Render [Block]) -> IO B.ByteString
 convert style lang act = do
-  st <- keep lastStyle style . run $ do
-    xml <- maybe (toTextM "" $(embedFile "../data/default.csl")) (toTextM "style.csl") style
-    either (throwError . PandocAppError . C.prettyCiteprocError) pure =<< C.parseStyle (throwError . PandocResourceNotFound) xml
+  st <- parsedStyle style
   blocks <- run $ do
     mblang <- case lang of
       Nothing -> Nothing <$ setTranslations (Lang "en" Nothing (Just "US") [] [] [])
@@ -122,6 +282,11 @@ convert style lang act = do
         Right l' -> Just l' <$ setTranslations l'
     act st mblang
   pure . BL.toStrict $ encode (Pandoc nullMeta blocks) <> "\n"
+
+parsedStyle :: Maybe B.ByteString -> IO (C.Style Inlines)
+parsedStyle style = keep lastStyle style . run $ do
+  xml <- maybe (toTextM "" $(embedFile "../data/default.csl")) (toTextM "style.csl") style
+  either (throwError . PandocAppError . C.prettyCiteprocError) pure =<< C.parseStyle (throwError . PandocResourceNotFound) xml
 
 -- | PandocPure would link a file tree, and getStyle would link fetchItem, with the code for URLs, zip files, MIME types and globs.
 newtype Render a = Render (StateT CommonState (Either PandocError) a)
@@ -153,12 +318,8 @@ noInput = throwError (PandocAppError "The citation module reads no files")
 
 -- | The part of 'Text.Pandoc.Citeproc.processCitations' that makes the reference list of a document with no text.
 referenceList :: C.Style Inlines -> Maybe Lang -> [C.Reference Inlines] -> [Block]
-referenceList st mblang refs = walk unquoteSpan [ Div ("refs", classes, kvs) (PB.toList entries) | not (null entries) ]
+referenceList st mblang refs = walk removeQuoteSpan [ Div ("refs", classes, kvs) (PB.toList entries) | not (null entries) ]
  where
-  quoteSpan (Quoted _ xs) = Span ("", ["csl-quoted"], []) xs
-  quoteSpan x = x
-  unquoteSpan (Span ("", ["csl-quoted"], []) xs) = Span nullAttr xs
-  unquoteSpan x = x
   -- between the number and the text of an entry
   space ils = case Seq.viewl (unMany ils) of
     Span a@("", ["csl-left-margin"], []) xs Seq.:< rest
@@ -166,7 +327,7 @@ referenceList st mblang refs = walk unquoteSpan [ Div ("refs", classes, kvs) (PB
       , null xs || last xs /= Space -> Many (Span a (xs ++ [Space]) Seq.<| rest)
     _ -> ils
   sopts = C.styleOptions st
-  result = C.citeproc C.defaultCiteprocOptions { C.linkCitations = False, C.linkBibliography = True } st mblang (map (walk quoteSpan) refs) []
+  result = C.citeproc C.defaultCiteprocOptions { C.linkCitations = False, C.linkBibliography = True } st mblang (prepareReferences refs) []
   entries = mconcat [ PB.divWith ("ref-" <> i, ["csl-entry"], []) (PB.para (space o)) | (i, o) <- C.resultBibliography result ]
   kvs = [ ("entry-spacing", T.pack (show n)) | Just n <- [C.styleEntrySpacing sopts] ]
      ++ [ ("line-spacing", T.pack (show n)) | Just n <- [C.styleLineSpacing sopts], n > 1 ]
@@ -185,7 +346,7 @@ keep ref k make = readIORef ref >>= \held -> case held of
   Just (k', v) | k == k' -> pure v
   _ -> make >>= \v -> v <$ writeIORef ref (Just (k, v))
 
--- | Two small calls. The snapshot keeps what they evaluate: the default style, the locale, the collation tables.
+-- | Two small calls. The snapshot keeps what they evaluate: the default style and locale.
 foreign export ccall warmUp :: IO ()
 warmUp :: IO ()
 warmUp = do
