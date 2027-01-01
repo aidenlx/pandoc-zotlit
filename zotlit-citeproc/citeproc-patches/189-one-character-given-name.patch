@@ -1,5 +1,17 @@
 https://github.com/jgm/citeproc/issues/189#issuecomment-8274756849
 
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -2707,7 +2707,8 @@
+    isCaseless c = isLetter c && not (isUpper c) && not (isLower c)
+                   && isByzantine (T.singleton c)
+    initializeWord (Left t) -- Left values already initialized
+-     = addSuffix t
++     | not (isByzantine t) = t <> " "
++     | otherwise           = addSuffix t
+    initializeWord (Right t) -- Right values not already initialized
+      | T.all isLower t = if endsWithSpace initializeWith
+                             then t <> " "
 --- /dev/null
 +++ b/test/extra/name_OneCharacterCjkGivenName.txt
 @@ -0,0 +1,40 @@

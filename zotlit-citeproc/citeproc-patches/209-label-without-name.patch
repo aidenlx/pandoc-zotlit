@@ -1,5 +1,18 @@
 https://github.com/jgm/citeproc/issues/209
 
+--- a/src/Citeproc/Style.hs
++++ b/src/Citeproc/Style.hs
+@@ -328,7 +328,9 @@
+              Element (ELabel _ labelform pluralize) f ->
+                return ( nf{ namesLabel = Just (labelform, pluralize, f)
+                           , namesLabelBeforeName =
+-                              isNothing (namesName nf) }
++                              isNothing (namesName nf) &&
++                              (not (null (getChildren "name" node)) ||
++                               labelform `elem` [Verb, VerbShort]) }
+                       , subst )
+              _ -> parseFailure "pLabel returned something other than ELabel"
+          "substitute" -> do
 --- /dev/null
 +++ b/test/extra/name_LabelWithoutNameFollowsNames.txt
 @@ -0,0 +1,38 @@
