@@ -38,22 +38,13 @@ static void finish(void) {
 __attribute__((export_name("snapshot.started"))) void snapshot_started(void) { start(); finish(); }
 
 // Wizer cannot call the host. The two warm-up results are discarded.
-static volatile int warming;
-__attribute__((import_module("host"), import_name("collate")))
-int host_collate(const char *, int, const char *, int, const char *, int);
-
-int host_compare(const char *a, int n, const char *b, int m,
-                 const char *lang, int len) {
-  if (!warming) return host_collate(a, n, b, m, lang, len);
-  int order = memcmp(a, b, n < m ? n : m);
-  return order ? order : n - m;
-}
+extern volatile int citeproc_warming;
 
 // The start, and two small calls that evaluate what every call needs.
 __attribute__((export_name("snapshot.warm"))) void snapshot_warm(void) {
-  warming = 1;
+  citeproc_warming = 1;
   start();
   warmUp();
   finish();
-  warming = 0;
+  citeproc_warming = 0;
 }

@@ -47,9 +47,15 @@ jobs:
       - if: matrix.package == 'pandoc'
         run: |
           nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnumake nixpkgs#gnupatch --command bash -euc '
-            bash zotlit-citeproc/citeproc.sh
-            echo "packages: dist-citeproc/citeproc-0.14.3.tar.gz" > cabal.project.local
-            grep "^index-state:" cabal.project.zotlit >> cabal.project.local
+            bash zotlit-citeproc/citeproc.sh "$PWD/zotlit-citeproc/citeproc-patches/host/collate.patch"
+            wasm32-wasi-ghc -c zotlit-citeproc/cbits/collate.c -o dist-citeproc/collate.o
+            {
+              echo "if arch(wasm32)"
+              echo "  packages: dist-citeproc/citeproc-0.14.3.tar.gz"
+              sed -n "s/^index-state:/  index-state:/p" cabal.project.zotlit
+              echo "  package pandoc-cli"
+              echo "    ghc-options: \"-optl$PWD/dist-citeproc/collate.o\""
+            } > cabal.project.local
             make pandoc.wasm
             mkdir -p zotlit-citeproc/out
             mv pandoc.wasm zotlit-citeproc/out/
@@ -61,8 +67,24 @@ jobs:
           path: zotlit-citeproc/out/${{ matrix.package }}.tgz
           if-no-files-found: error
 
-  publish:
+  compare:
     needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      - name: Compare the reference lists of the two packages
+        run: |
+          mkdir -p zotlit-citeproc/out
+          tar -xzf citeproc/citeproc.tgz -C zotlit-citeproc/out --strip-components=1 package/module.wasm
+          tar -xzf pandoc/pandoc.tgz -C zotlit-citeproc/out --strip-components=1 package/pandoc.wasm
+          node zotlit-citeproc/test-pandoc.mjs
+
+  publish:
+    needs: compare
     strategy:
       matrix:
         package: [citeproc, pandoc]

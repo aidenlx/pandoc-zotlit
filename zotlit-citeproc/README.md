@@ -7,12 +7,16 @@ mise exec -- env SNAPSHOT=warm bash zotlit-citeproc/build.sh
 node zotlit-citeproc/test-session.mjs
 ```
 
+To compare the packaged CLI and citation module, put `pandoc.wasm` beside
+`module.wasm` in `zotlit-citeproc/out`. Run `node zotlit-citeproc/test-pandoc.mjs`.
+The [package workflow](../.github/workflows/zotlit-package.yml) builds both files.
+
 ## Host interface
 
-Instantiate `out/module.wasm` with one synchronous import,
+Both ZotLit modules require the synchronous import
 `host.collate(a, aLen, b, bLen, lang, langLen) -> i32`. Decode each pointer
-and byte length as UTF-8 from the current `memory.buffer`. Return a negative
-integer, zero or a positive integer for the order of the two strings.
+and byte length as UTF-8 from the calling instance's current `memory.buffer`.
+Return a negative integer, zero or a positive integer for the order of the two strings.
 Use one collator per language tag.
 
 ```js
@@ -21,11 +25,18 @@ new Intl.Collator(tag, {
 })
 ```
 
-The module selects the request language, then the style's default locale,
-then `en-US`. Keep the comparison consistent for the life of the instance.
-Only the two discarded calls during snapshot creation compare bytes.
-The module includes all CSL locale files. See [the Node test](test-session.mjs)
-for the import and buffer handling.
+Use the same [host adapter](test-host.mjs) for both modules. Each module
+selects the request language, then the style's default locale, then `en-US`.
+Keep the comparison consistent for the life of the instance.
+
+- For [the CLI](test-pandoc.mjs) (`pandoc.wasm`), supply `host.collate` in
+  addition to `wasi_snapshot_preview1`. Set the request language with the
+  document's `lang` or `locale` metadata. Native Pandoc keeps its own collation.
+- For the citation module (`module.wasm`), supply only `host.collate`.
+  The module includes all CSL locale files. Only the two discarded calls
+  during snapshot creation compare bytes.
+
+## Citation module calls
 
 Each string argument below takes two i32 values, a pointer and a byte length.
 Use `(0, -1)` for an omitted argument. Allocate inputs with `malloc` and

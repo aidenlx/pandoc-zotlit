@@ -1,0 +1,58 @@
+diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
+index 07d22b7..ffe7d4e 100644
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -112,7 +112,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
+ initialContext style mblang =
+   Context
+   { contextLocale              = mergeLocales mblang style
+-  , contextCollate             = compSortKeyValues (Unicode.comp mblang)
++  , contextCollate             = compSortKeyValues $
++      Unicode.comp (mblang <|> styleDefaultLocale (styleOptions style))
+   , contextAbbreviations       = styleAbbreviations style
+   , contextStyleOptions        = styleOptions style
+   , contextMacros              = styleMacros style
+diff --git a/src/Citeproc/Unicode.hs b/src/Citeproc/Unicode.hs
+index 70d19bb..176b001 100644
+--- a/src/Citeproc/Unicode.hs
++++ b/src/Citeproc/Unicode.hs
+@@ -15,11 +15,13 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
+ import qualified Data.Text.ICU as ICU
+ import qualified Data.Text.ICU.Collate as ICUC
+ #else
+-import qualified Text.Collate as U
++import qualified Data.ByteString.Unsafe as BS
++import qualified Data.Text.Encoding as TE
++import Foreign.C (CInt(..), CString)
++import System.IO.Unsafe (unsafePerformIO)
+ #endif
+ import Data.Text (Text)
+ import qualified Data.Text as T
+-import Data.Maybe (fromMaybe)
+
+ #ifdef MIN_VERSION_text_icu
+ toICULocale :: Maybe Lang -> ICU.LocaleName
+@@ -64,12 +66,16 @@ comp mblang = ICU.collate collator
+           Just "noignore" -> ICUC.NonIgnorable
+           _ -> ICUC.Shifted
+ #else
+-comp mblang = U.collate coll
++-- The host must provide a synchronous, deterministic comparison for each
++-- language. The pointers are valid only for the duration of this call.
++comp lang a b = unsafePerformIO $
++  withText a $ \pa na -> withText b $ \pb nb ->
++  withText (maybe "en-US" renderLang lang) $ \pl nl ->
++    (\n -> compare n 0) <$> hostCompare pa na pb nb pl nl
+  where
+-  lang = fromMaybe (Lang "" Nothing Nothing [] [] []) mblang
+-  coll = case lookup "u" (langExtensions lang) >>= lookup "ka" of
+-           -- default to Shifted variable weighting, unless a variable
+-           -- weighting is explicitly specified with the ka keyword:
+-           Nothing -> U.setVariableWeighting U.Shifted $ U.collatorFor lang
+-           Just _  -> U.collatorFor lang
++  withText t f = BS.unsafeUseAsCStringLen (TE.encodeUtf8 t) $
++    \(p, n) -> f p (fromIntegral n)
++
++foreign import ccall unsafe "host_compare" hostCompare ::
++  CString -> CInt -> CString -> CInt -> CString -> CInt -> IO CInt
+ #endif

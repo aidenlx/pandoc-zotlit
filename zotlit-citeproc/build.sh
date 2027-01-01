@@ -12,8 +12,7 @@ features="--mvp-features --enable-mutable-globals --enable-nontrapping-float-to-
 dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations openSession editSession"
 step() { printf '%6ds  %s\n' $SECONDS "$1"; }
 
-# Only this reactor links host_compare. The Pandoc CLI uses built-in collation.
-bash "$here/citeproc.sh" "$here/citeproc-patches/reactor/session.patch"
+bash "$here/citeproc.sh" "$here/citeproc-patches/host/collate.patch" "$here/citeproc-patches/reactor/session.patch"
 wasm32-wasi-cabal ${STORE:+--store-dir="$STORE"} build exe:zotlit-citeproc --project-file=cabal.project.zotlit --builddir="$dist" < /dev/null > "$out/cabal.log" 2>&1 || { tail -40 "$out/cabal.log"; exit 1; }
 cp "$(find "$dist/build" -path '*/x/zotlit-citeproc/build/zotlit-citeproc/zotlit-citeproc.wasm')" "$out/1-linked.wasm"; step "GHC and wasm-ld"
 

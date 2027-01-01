@@ -1,70 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { book, call, cite, para, style, tags } from "./test-host.mjs";
 
-const read = path => readFileSync(new URL(path, import.meta.url));
-const decoder = new TextDecoder();
-const text = (p, n) => decoder.decode(new Uint8Array(wasm.memory.buffer, p, n));
-const collators = new Map();
-const tags = new Set();
-
-function collate(a, n, b, m, lang, len) {
-  const tag = text(lang, len);
-  tags.add(tag);
-  if (!collators.has(tag)) {
-    collators.set(tag, new Intl.Collator(tag, {
-      sensitivity: "base", ignorePunctuation: true, numeric: true,
-    }));
-  }
-  return collators.get(tag).compare(text(a, n), text(b, m));
-}
-
-const { instance } = await WebAssembly.instantiate(read("./out/module.wasm"), {
-  host: { collate },
-});
-const wasm = instance.exports;
-
-function call(name, ...args) {
-  const allocations = [];
-  try {
-    const params = args.flatMap(value => {
-      if (typeof value === "number") return [value];
-      if (value === undefined) return [0, -1];
-      const bytes = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
-      const p = wasm.malloc(bytes.length);
-      allocations.push(p);
-      new Uint8Array(wasm.memory.buffer, p, bytes.length).set(bytes);
-      return [p, bytes.length];
-    });
-    const p = wasm[name](...params);
-    allocations.push(p);
-    const header = new DataView(wasm.memory.buffer, p, 8);
-    const body = text(p + 8, header.getUint32(4, true));
-    if (header.getUint32(0, true)) throw Error(body);
-    return JSON.parse(body);
-  } finally {
-    for (const p of allocations) wasm.free(p);
-  }
-}
-
-function book(id, family) {
-  return {
-    id, type: "book", title: "Book " + id, author: [{ family, given: "Alex" }],
-    issued: { "date-parts": [[2020]] },
-  };
-}
-
-function cite(id, page = 1, label = "p.") {
-  return {
-    citationId: id, citationPrefix: [], citationHash: 0, citationNoteNum: 1,
-    citationMode: { t: "NormalCitation" },
-    citationSuffix: [{ t: "Str", c: "," }, { t: "Space" },
-                     { t: "Str", c: label + "\u00a0" + page }],
-  };
-}
-
-const para = (...items) => ({ t: "Para", c: [{ t: "Cite", c: [items, []] }] });
 const items = b => b.c[0].c[0];
-const style = name => read("../test/command/" + name + ".csl").toString();
 const books = [book("a", "Smith"), book("b", "Lee"), book("c", "Smith"),
                book("d", "张"), book("e", "阿"), book("f", "Jones")];
 
