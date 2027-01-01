@@ -1,0 +1,158 @@
+https://github.com/jgm/citeproc/issues/208
+
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -152,9 +152,9 @@
+ evalCitationsAndBibliography style refs citations = do
+   let citeOrderIds = idsInCitationOrder refs citations
+   assignCitationNumbers citeOrderIds
+-  (bibIds, bibSortKeyMap) <- sortBibliography style refs citeOrderIds
++  bibIds <- sortBibliography style refs citeOrderIds
+   sortedCitations <- sortCitationItems style citations
+-  cs <- disambiguateCitations style bibSortKeyMap sortedCitations
++  cs <- disambiguateCitations style bibIds sortedCitations
+   let cs' = map (finalizeCitation style) (collapseCitations style cs)
+   bs <- evalBibliography style bibIds
+   return (cs', bs)
+@@ -192,17 +192,15 @@
+   addIfMissing x Nothing  = Just x
+   addIfMissing _ (Just x) = Just x
+ 
+--- | Sort the bibliography and renumber references to match.  Returns
+--- the sorted ids and the bibliography sort keys (which are also
+--- used in disambiguation).
++-- | Sort the bibliography and renumber references to match.
+ sortBibliography :: CiteprocOutput a
+                  => Style a
+                  -> [Reference a]
+                  -> [ItemId]  -- ^ ids in citation order
+-                 -> Eval a ([ItemId], M.Map ItemId [SortKeyValue])
++                 -> Eval a [ItemId]
+ sortBibliography style refs citeOrderIds =
+   case styleBibliography style of
+-    Nothing -> return ([], mempty)
++    Nothing -> return []
+     Just biblayout -> do
+       collate <- asks contextCollate
+       let refIds = map referenceId refs
+@@ -225,7 +223,7 @@
+           (SortKeyMacro Descending _ _:_)
+             -> reverse sortedIds
+           _ -> sortedIds
+-      return (sortedIds, bibSortKeyMap)
++      return sortedIds
+ 
+ -- | Sort the items within each citation.
+ -- We can't just sort all the citations, because
+@@ -502,10 +500,10 @@
+ 
+ disambiguateCitations :: forall a . CiteprocOutput a
+                       => Style a
+-                      -> M.Map ItemId [SortKeyValue]
++                      -> [ItemId]
+                       -> [Citation a]
+                       -> Eval a [Output a]
+-disambiguateCitations style bibSortKeyMap citations = do
++disambiguateCitations style bibIds citations = do
+   refs <- unReferenceMap <$> gets stateRefMap
+   let refIds = M.keys refs
+   -- we add "ghost" citations for EVERY reference in the database,
+@@ -703,7 +701,7 @@
+     (as3, _, _) <-
+       if not (null as2) && disambiguateAddYearSuffix strategy
+          then do
+-           addYearSuffixes bibSortKeyMap as2
++           addYearSuffixes bibIds as2
+            refreshAmbiguities cs rendered2 disambs2
+          else return (as2, rendered2, disambs2)
+     mapM_ tryDisambiguateCondition as3
+@@ -787,18 +785,14 @@
+         return $ filter (\x -> ddItem x `Set.notMember` hintedIds) as'
+   foldM_ go as correspondingNames
+ 
+-addYearSuffixes :: M.Map ItemId [SortKeyValue]
++addYearSuffixes :: [ItemId]
+                 -> [[DisambData]]
+                 -> Eval a ()
+-addYearSuffixes bibSortKeyMap' as = do
++addYearSuffixes bibIds as = do
+   let allitems = concat as
+-  collate <- asks contextCollate
++  let positions = M.fromList $ zip bibIds [1 :: Int ..]
+   let companions a =
+-        sortBy
+-        (\item1 item2 ->
+-          collate
+-            (fromMaybe [] $ M.lookup (ddItem item1) bibSortKeyMap')
+-            (fromMaybe [] $ M.lookup (ddItem item2) bibSortKeyMap'))
++        sortOn ((`M.lookup` positions) . ddItem)
+         (concat [ x | x <- as, a `elem` x ])
+   let groups = Set.map companions $ Set.fromList allitems
+   let addYearSuffix item suff =
+--- /dev/null
++++ b/test/extra/disambiguate_YearSuffixFollowsBibliographyOrderOnTie.txt
+@@ -0,0 +1,64 @@
++>>===== MODE =====>>
++bibliography
++<<===== MODE =====<<
++
++
++>>===== RESULT =====>>
++<div class="csl-bib-body">
++  <div class="csl-entry">Doe 2020a. First Book</div>
++  <div class="csl-entry">Doe 2020b. Second Book</div>
++</div>
++<<===== RESULT =====<<
++
++
++>>===== CITATION-ITEMS =====>>
++[[{"id": "ITEM-2"}], [{"id": "ITEM-1"}]]
++<<===== CITATION-ITEMS =====<<
++
++
++>>===== CSL =====>>
++<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
++  <info>
++    <id/>
++    <title/>
++    <updated>2027-01-01T00:00:00+00:00</updated>
++  </info>
++  <citation disambiguate-add-year-suffix="true">
++    <layout>
++      <names variable="author">
++        <name form="short"/>
++      </names>
++      <date variable="issued" prefix=" ">
++        <date-part name="year"/>
++      </date>
++    </layout>
++  </citation>
++  <bibliography>
++    <sort>
++      <key variable="author"/>
++    </sort>
++    <layout>
++      <names variable="author">
++        <name form="short"/>
++      </names>
++      <date variable="issued" prefix=" ">
++        <date-part name="year"/>
++      </date>
++      <text variable="title" prefix=". "/>
++    </layout>
++  </bibliography>
++</style>
++<<===== CSL =====<<
++
++
++>>===== INPUT =====>>
++[
++  {"id": "ITEM-1", "type": "book", "author": [{"family": "Doe", "given": "Jane"}], "issued": {"date-parts": [[2020]]}, "title": "First Book"},
++  {"id": "ITEM-2", "type": "book", "author": [{"family": "Doe", "given": "Jane"}], "issued": {"date-parts": [[2020]]}, "title": "Second Book"}
++]
++<<===== INPUT =====<<
++
++
++>>===== VERSION =====>>
++1.0
++<<===== VERSION =====<<

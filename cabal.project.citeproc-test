@@ -1,0 +1,7 @@
+-- The wasm runtime has no threads: the last options undo -threaded and -N of the test suite.
+import: cabal.project
+packages: dist-citeproc/citeproc-0.14.3
+index-state: 2026-12-17T04:56:30Z
+package citeproc
+  tests: True
+  ghc-options: -single-threaded -with-rtsopts=-A4m

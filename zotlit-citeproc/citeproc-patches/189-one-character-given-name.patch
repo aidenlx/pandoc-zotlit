@@ -1,0 +1,84 @@
+https://github.com/jgm/citeproc/issues/189#issuecomment-8274756849
+
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -2707,7 +2707,28 @@
+    isCaseless c = isLetter c && not (isUpper c) && not (isLower c)
+                   && isByzantine (T.singleton c)
++   -- Unicode 17.0 Scripts.txt: Han, Hiragana, Katakana and Hangul.
++   isCJK c = any (\(lo, hi) -> lo <= ord c && ord c <= hi)
++     [ (0x1100, 0x11FF), (0x2E80, 0x2E99), (0x2E9B, 0x2EF3)
++     , (0x2F00, 0x2FD5), (0x3005, 0x3005), (0x3007, 0x3007)
++     , (0x3021, 0x3029), (0x302E, 0x302F), (0x3038, 0x303B)
++     , (0x3041, 0x3096), (0x309D, 0x309F), (0x30A1, 0x30FA)
++     , (0x30FD, 0x30FF), (0x3131, 0x318E), (0x31F0, 0x321E)
++     , (0x3260, 0x327E), (0x32D0, 0x32FE), (0x3300, 0x3357)
++     , (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xA960, 0xA97C)
++     , (0xAC00, 0xD7A3), (0xD7B0, 0xD7C6), (0xD7CB, 0xD7FB)
++     , (0xF900, 0xFA6D), (0xFA70, 0xFAD9), (0xFF66, 0xFF6F)
++     , (0xFF71, 0xFF9D), (0xFFA0, 0xFFBE), (0xFFC2, 0xFFC7)
++     , (0xFFCA, 0xFFCF), (0xFFD2, 0xFFD7), (0xFFDA, 0xFFDC)
++     , (0x16FE2, 0x16FE3), (0x16FF0, 0x16FF6), (0x1AFF0, 0x1AFF3)
++     , (0x1AFF5, 0x1AFFB), (0x1AFFD, 0x1AFFE), (0x1B000, 0x1B122)
++     , (0x1B132, 0x1B132), (0x1B150, 0x1B152), (0x1B155, 0x1B155)
++     , (0x1B164, 0x1B167), (0x1F200, 0x1F200), (0x20000, 0x2A6DF)
++     , (0x2A700, 0x2B81D), (0x2B820, 0x2CEAD), (0x2CEB0, 0x2EBE0)
++     , (0x2EBF0, 0x2EE5D), (0x2F800, 0x2FA1D), (0x30000, 0x3134A)
++     , (0x31350, 0x33479) ]
+    initializeWord (Left t) -- Left values already initialized
+-     = addSuffix t
++     | [c] <- T.unpack t, isCJK c = t <> " "
++     | otherwise                  = addSuffix t
+    initializeWord (Right t) -- Right values not already initialized
+      | T.all isLower t = if endsWithSpace initializeWith
+                             then t <> " "
+--- /dev/null
++++ b/test/extra/name_OneCharacterCjkGivenName.txt
+@@ -0,0 +1,47 @@
++>>===== MODE =====>>
++citation
++<<===== MODE =====<<
++
++
++>>===== RESULT =====>>
++宋健; 王小明; J. Doe; Ə. Doe; Ḥ. Doe; Ա. Doe; क. Doe; 山田ひ; 山田ア; 김민
++<<===== RESULT =====<<
++
++
++>>===== CSL =====>>
++<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
++  <info>
++    <id/>
++    <title/>
++    <updated>2027-01-01T00:00:00+00:00</updated>
++  </info>
++  <citation>
++    <layout delimiter="; ">
++      <names variable="author">
++        <name initialize-with=". "/>
++      </names>
++    </layout>
++  </citation>
++</style>
++<<===== CSL =====<<
++
++
++>>===== INPUT =====>>
++[
++  {"id": "ITEM-1", "type": "book", "author": [{"family": "宋", "given": "健"}]},
++  {"id": "ITEM-2", "type": "book", "author": [{"family": "王", "given": "小明"}]},
++  {"id": "ITEM-3", "type": "book", "author": [{"family": "Doe", "given": "John"}]},
++  {"id": "ITEM-4", "type": "book", "author": [{"family": "Doe", "given": "Ə"}]},
++  {"id": "ITEM-5", "type": "book", "author": [{"family": "Doe", "given": "Ḥ"}]},
++  {"id": "ITEM-6", "type": "book", "author": [{"family": "Doe", "given": "Ա"}]},
++  {"id": "ITEM-7", "type": "book", "author": [{"family": "Doe", "given": "क"}]},
++  {"id": "ITEM-8", "type": "book", "author": [{"family": "山田", "given": "ひ"}]},
++  {"id": "ITEM-9", "type": "book", "author": [{"family": "山田", "given": "ア"}]},
++  {"id": "ITEM-10", "type": "book", "author": [{"family": "김", "given": "민"}]}
++]
++<<===== INPUT =====<<
++
++
++>>===== VERSION =====>>
++1.0
++<<===== VERSION =====<<
