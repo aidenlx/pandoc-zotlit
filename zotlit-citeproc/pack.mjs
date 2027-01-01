@@ -1,5 +1,3 @@
-// pack.mjs [out dir of build.sh]: writes citeproc.tgz beside module.wasm, the package that ZotLit installs.
-// Run it after build.sh, with the same toolchain on the PATH.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +6,11 @@ import { basename, join, resolve } from "node:path";
 import { GMP, LLVM, WASI_LIBC } from "./licenses.mjs";
 
 const root = join(import.meta.dirname, "..");
-const out = resolve(process.argv[2] ?? join(import.meta.dirname, "out"));
+const pandoc = process.argv[2] === "--pandoc";
+const name = pandoc ? "pandoc" : "citeproc";
+const wasm = pandoc ? "pandoc.wasm" : "module.wasm";
+const dist = process.env.DIST || (pandoc ? "dist-newstyle" : "dist-zotlit");
+const out = resolve(process.argv[pandoc ? 3 : 2] ?? join(import.meta.dirname, "out"));
 const FORK = "https://github.com/aidenlx/pandoc-zotlit";
 const UPSTREAM = "https://github.com/jgm/pandoc";
 
@@ -25,7 +27,7 @@ if (!git("tag", "--list", upstreamTag)) git("fetch", "--no-tags", UPSTREAM, `ref
 const semver = [...upstreamTag.split("."), "0", "0"].slice(0, Math.max(3, upstreamTag.split(".").length)).join(".");
 
 // The packages that the module links, from the plan of cabal. Build tools are not among them.
-const units = new Map(JSON.parse(read(`${process.env.DIST || "dist-zotlit"}/cache/plan.json`))["install-plan"].map(unit => [unit.id, unit]));
+const units = new Map(JSON.parse(read(`${dist}/cache/plan.json`))["install-plan"].map(unit => [unit.id, unit]));
 const linked = new Map();
 const visit = id => {
   const unit = units.get(id);
@@ -33,7 +35,8 @@ const visit = id => {
   linked.set(id, unit);
   for (const next of unit.depends ?? Object.values(unit.components).flatMap(component => component.depends)) visit(next);
 };
-visit([...units.keys()].find(id => id.endsWith("-inplace-zotlit-citeproc")));
+const executable = pandoc ? "pandoc" : "zotlit-citeproc";
+visit([...units.keys()].find(id => id.endsWith(`-inplace-${executable}`)));
 
 const cabalDir = process.env.CABAL_DIR || join(process.env.GHC_WASM || join(homedir(), ".ghc-wasm"), ".cabal");
 const store = process.env.STORE || join(cabalDir, "store");
@@ -66,7 +69,7 @@ const provenance = {
     .split("\n")
     .map(line => ({ sha: line.slice(0, 40), subject: line.slice(41) })),
   modifiedFiles: git("diff", "--name-only", upstreamTag, "HEAD").split("\n"),
-  sha256: createHash("sha256").update(readFileSync(join(out, "module.wasm"))).digest("hex"),
+  sha256: createHash("sha256").update(readFileSync(join(out, wasm))).digest("hex"),
   snapshot: process.env.SNAPSHOT || null,
   toolchain: {
     ghcWasmMeta: JSON.parse(read("flake.lock")).nodes["ghc-wasm-meta"].locked.rev,
@@ -81,7 +84,7 @@ const provenance = {
 
 const notice = `# Notice
 
-module.wasm is a part of Pandoc ${upstreamTag}, changed by ZotLit to format citations only. It is not an official build of Pandoc.
+${wasm} is ${pandoc ? `Pandoc ${upstreamTag} with ZotLit's citation changes` : `a part of Pandoc ${upstreamTag}, changed by ZotLit to format citations only`}. It is not an official build of Pandoc.
 
 Copyright (C) 2006-2026 John MacFarlane and the contributors of Pandoc. The changes are copyright (C) 2026 AidenLx.
 
@@ -94,7 +97,7 @@ The complete source code of this build, with its build scripts:
 - ${FORK}/tree/${commit}
 - ${FORK}/archive/${commit}.tar.gz
 
-zotlit-citeproc/build.sh there builds the module. The changed files and the commits that changed them are in provenance.json, and each commit gives its date. provenance.json also names each Haskell package with its version. Each package comes from https://hackage.haskell.org/package/<name>-<version> or an address in cabal.project, except for citeproc, which cabal.project.zotlit takes from the Hackage release modified by the patch files in zotlit-citeproc/citeproc-patches.
+${pandoc ? "The pandoc job in .github/workflows/zotlit-package.yml builds pandoc.wasm." : "zotlit-citeproc/build.sh there builds the module."} The changed files and the commits that changed them are in provenance.json, and each commit gives its date. provenance.json also names each Haskell package with its version. Each package comes from https://hackage.haskell.org/package/<name>-<version> or an address in cabal.project, except for citeproc, which ${pandoc ? "cabal.project.local" : "cabal.project.zotlit"} takes from the Hackage release modified by the patch files in zotlit-citeproc/citeproc-patches.
 
 The toolchain links these libraries into the module. The folder licenses holds their licences:
 
@@ -104,18 +107,18 @@ The toolchain links these libraries into the module. The folder licenses holds t
 `;
 
 const manifest = {
-  name: "@zotlit/citeproc",
+  name: `@zotlit/${name}`,
   version: `${semver}${tag.slice(upstreamTag.length)}`,
-  description: "The citation formatter of Pandoc as a WebAssembly module, built for the ZotLit plugins",
+  description: pandoc ? "Pandoc for ZotLit export as a WebAssembly module" : "The citation formatter of Pandoc as a WebAssembly module, built for the ZotLit plugins",
   repository: "github:aidenlx/pandoc-zotlit",
   license: "GPL-2.0-or-later",
-  exports: Object.fromEntries(["module.wasm", "provenance.json", "package.json"].map(file => [`./${file}`, `./${file}`])),
+  exports: Object.fromEntries([wasm, "provenance.json", "package.json"].map(file => [`./${file}`, `./${file}`])),
 };
 
 const dir = join(out, "package");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir);
-copyFileSync(join(out, "module.wasm"), join(dir, "module.wasm"));
+copyFileSync(join(out, wasm), join(dir, wasm));
 for (const file of ["COPYING.md", "COPYRIGHT"]) copyFileSync(join(root, file), join(dir, file));
 cpSync(join(import.meta.dirname, "licenses"), join(dir, "licenses"), { recursive: true });
 const rule = "-".repeat(80);
@@ -126,5 +129,5 @@ for (const [file, content] of Object.entries({
   "THIRD-PARTY-LICENSES.txt": [...licences].map(([text, names]) => `${rule}\n${names.join("\n")}\n${rule}\n\n${text}\n`).join("\n"),
 })) writeFileSync(join(dir, file), content);
 run("npm", "pack", dir, "--pack-destination", out);
-renameSync(join(out, `zotlit-citeproc-${manifest.version}.tgz`), join(out, "citeproc.tgz"));
-console.log(`${join(out, "citeproc.tgz")}: ${tag} (${commit}), ${packages.size} packages`);
+renameSync(join(out, `zotlit-${name}-${manifest.version}.tgz`), join(out, `${name}.tgz`));
+console.log(`${join(out, `${name}.tgz`)}: ${tag} (${commit}), ${packages.size} packages`);

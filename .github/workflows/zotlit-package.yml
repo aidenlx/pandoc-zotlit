@@ -13,10 +13,11 @@ concurrency:
 
 jobs:
   pack:
+    strategy:
+      matrix:
+        package: [citeproc, pandoc]
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    env:
-      SNAPSHOT: warm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,17 +37,34 @@ jobs:
           restore-keys: cabal-store-${{ runner.os }}-${{ runner.arch }}-
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # The toolchain that flake.lock pins, as the wasm job of .circleci/config.yml takes it.
-      - run: >-
+      - if: matrix.package == 'citeproc'
+        env:
+          SNAPSHOT: warm
+        run: >-
           nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnupatch --command
           bash -c "wasm32-wasi-cabal update && bash zotlit-citeproc/build.sh && node zotlit-citeproc/pack.mjs && bash zotlit-citeproc/test-citeproc.sh"
+      - if: matrix.package == 'pandoc'
+        run: |
+          nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnumake nixpkgs#gnupatch --command bash -euc '
+            bash zotlit-citeproc/citeproc.sh
+            echo "packages: dist-citeproc/citeproc-0.14.3.tar.gz" > cabal.project.local
+            grep "^index-state:" cabal.project.zotlit >> cabal.project.local
+            make pandoc.wasm
+            mkdir -p zotlit-citeproc/out
+            mv pandoc.wasm zotlit-citeproc/out/
+            node zotlit-citeproc/pack.mjs --pandoc
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package
-          path: zotlit-citeproc/out/citeproc.tgz
+          name: ${{ matrix.package }}
+          path: zotlit-citeproc/out/${{ matrix.package }}.tgz
           if-no-files-found: error
 
   publish:
     needs: pack
+    strategy:
+      matrix:
+        package: [citeproc, pandoc]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -55,13 +73,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          name: package
+          name: ${{ matrix.package }}
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const origin = "https://packages.zotlit.com";
-            const url = `${origin}/citeproc/${context.sha}.tgz`;
-            const body = require("node:fs").readFileSync("citeproc.tgz");
+            const name = "${{ matrix.package }}";
+            const url = `${origin}/${name}/${context.sha}.tgz`;
+            const body = require("node:fs").readFileSync(`${name}.tgz`);
             const token = await core.getIDToken(origin);
             const result = await fetch(url, {
               method: "PUT", redirect: "error", body,
