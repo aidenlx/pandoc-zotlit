@@ -6,7 +6,7 @@ build-type: Simple
 extra-source-files: data/warm-up.json, data/warm-up-citations.json
 executable zotlit-citeproc
   main-is: Main.hs
-  c-sources: cbits/snapshot.c
+  c-sources: cbits/snapshot.c, cbits/collate.c
   hs-source-dirs: app
   default-language: Haskell2010
   build-depends: base, aeson, pandoc, pandoc-types, bytestring, text, containers, file-embed, mtl, unicode-collation, citeproc
