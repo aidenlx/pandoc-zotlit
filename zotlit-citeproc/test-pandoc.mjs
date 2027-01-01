@@ -17,12 +17,16 @@ const books = [
 ];
 const blocks = books.map(({ id }, i) => para({ ...cite(id), citationNoteNum: i + 1 }));
 
-function runPandoc(xml, lang, version, seen) {
+function renderBoth(books, blocks, xml, lang) {
+  tags.clear();
+  const doc = call("renderCitations", blocks, books, xml, lang, 1);
+  const seen = new Set();
   const dir = mkdtempSync(join(tmpdir(), "pandoc-"));
   try {
     writeFileSync(join(dir, "style.csl"), xml);
     writeFileSync(join(dir, "books.json"), JSON.stringify(books));
     const meta = lang ? { lang: { t: "MetaString", c: lang } } : {};
+    const version = doc["pandoc-api-version"];
     writeFileSync(join(dir, "note.json"), JSON.stringify({ "pandoc-api-version": version, meta, blocks }));
     const wasi = new WASI({
       version: "preview1", preopens: { ".": dir }, returnOnExit: true,
@@ -34,7 +38,9 @@ function runPandoc(xml, lang, version, seen) {
       host: makeHost(() => instance.exports.memory, seen),
     });
     assert.equal(wasi.start(instance), 0);
-    return JSON.parse(readFileSync(join(dir, "export.json"), "utf8")).blocks.at(-1);
+    assert.deepEqual(seen, tags);
+    const exported = JSON.parse(readFileSync(join(dir, "export.json"), "utf8"));
+    return [doc.blocks, exported.blocks];
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -47,16 +53,12 @@ for (const name of ["apa", "chicago-note-bibliography", "ieee"]) {
     [xml, undefined, "en-US"], [chinese, undefined, "zh-CN"], [chinese, "sv-SE", "sv-SE"],
     [xml, "zh-CN", "zh-CN"], [xml, "ja-JP", "ja-JP"], [xml, "ko-KR", "ko-KR"],
   ]) {
-    tags.clear();
-    const doc = call("renderCitations", blocks, books, csl, lang, 1);
-    const refs = doc.blocks.at(-1);
+    const [rendered, exported] = renderBoth(books, blocks, csl, lang);
+    const refs = rendered.at(-1);
     assert.equal(refs.c[0][0], "refs");
     assert.equal(refs.c[1].length, books.length);
-    const seen = new Set();
-    const exported = runPandoc(csl, lang, doc["pandoc-api-version"], seen);
-    assert.deepEqual(exported, refs, name + " " + expected);
-    assert.deepEqual(seen, tags);
-    if (name !== "ieee") assert.deepEqual([...seen], [expected]);
+    assert.deepEqual(exported.at(-1), refs, name + " " + expected);
+    if (name !== "ieee") assert.deepEqual([...tags], [expected]);
     if (name === "apa" && expected === "en-US") {
       const smith = refs.c[1].filter(entry => ["ref-2", "ref-10"].includes(entry.c[0][0]));
       assert.deepEqual(smith.map(entry => entry.c[0][0]), ["ref-2", "ref-10"]);
@@ -65,4 +67,23 @@ for (const name of ["apa", "chicago-note-bibliography", "ieee"]) {
     }
     console.log(name, expected, lang ? "request" : "default", "matched", books.length, "entries");
   }
+}
+
+const apa = style("apa");
+const turkish = apa.replace("<style ", '<style default-locale="tr-TR" ');
+const names = ["izmir", "ışık", "İleri", "Ilgaz"].map(name => book(name, name));
+const group = [para(...names.map(({ id }) => ({ ...cite(id), citationSuffix: [] })))];
+const turkishOrder = ["Ilgaz", "ışık", "İleri", "izmir"];
+const controlOrder = ["İleri", "Ilgaz", "izmir", "ışık"];
+for (const [csl, lang, order] of [
+  [apa, "tr-TR", turkishOrder], [turkish, undefined, turkishOrder],
+  [turkish, "en-US", controlOrder], [apa, "de-DE", controlOrder],
+]) {
+  for (const [citation, refs] of renderBoth(names, group, csl, lang)) {
+    assert.deepEqual(refs.c[1].map(entry => entry.c[0][0]), order.map(name => "ref-" + name));
+    const rendered = JSON.stringify(citation.c[0].c[1]);
+    assert.deepEqual(rendered.match(/izmir|ışık|İleri|Ilgaz/gu), order);
+  }
+  assert.deepEqual([...tags], [lang ?? "tr-TR"]);
+  console.log("apa", lang ?? "tr-TR default", "matched bibliography and grouped citation", order);
 }

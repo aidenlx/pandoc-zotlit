@@ -73,7 +73,7 @@ index ed47492..adeef8b 100644
 +replay :: CiteprocOutput a => Session a -> Int -> Citation a -> Maybe a
 +replay (Session style lang format memo) = replayOne format style lang memo
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index ffe7d4e..2b6dfbb 100644
+index 161b778..7cde7b9 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -4,9 +4,16 @@
@@ -458,7 +458,7 @@ index ffe7d4e..2b6dfbb 100644
            | otherwise = return cached
      rendered' <- mapM rerender (zip3 [1..] cs rendered)
      return (rendered', newDisambs)
-@@ -1326,6 +1464,102 @@ dateToText = mconcat . map (T.pack . go . coerce) . dateParts
+@@ -1325,6 +1463,102 @@ dateToText = mconcat . map (T.pack . go . coerce) . dateParts
      | otherwise = printf "P%09d" y
 
 
@@ -561,7 +561,7 @@ index ffe7d4e..2b6dfbb 100644
  evalLayout :: CiteprocOutput a
              => Layout a
              -> (Int, Citation a)
-@@ -1339,10 +1573,7 @@ evalLayout layout (citationGroupNumber, citation) = local
+@@ -1338,10 +1572,7 @@ evalLayout layout (citationGroupNumber, citation) = local
    -- correctly in a citation starting with an author-only:
    -- the combination AuthorOnly [SuppressAuthor] should not
    -- count against a later Ibid citation.
@@ -573,7 +573,7 @@ index ffe7d4e..2b6dfbb 100644
 
    let addCitationAffixes =
            maybe id (\pref xs ->
-@@ -3136,3 +3367,12 @@ eitherToMaybe :: Either a b -> Maybe b
+@@ -3135,3 +3366,12 @@ eitherToMaybe :: Either a b -> Maybe b
  eitherToMaybe (Left _) = Nothing
  eitherToMaybe (Right x) = Just x
 

@@ -1,5 +1,5 @@
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 07d22b7..ffe7d4e 100644
+index 07d22b7..161b778 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -112,7 +112,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
@@ -12,6 +12,21 @@ index 07d22b7..ffe7d4e 100644
    , contextAbbreviations       = styleAbbreviations style
    , contextStyleOptions        = styleOptions style
    , contextMacros              = styleMacros style
+@@ -1257,12 +1258,11 @@ evalSortKey citeId (SortKeyVariable sortdir var) = do
+       Just (NamesVal ns) ->
+         Just . normalizeSortKey . mconcat . intersperse "," . map T.unwords
+              <$> mapM getNamePartSortOrder ns
+-      Just (DateVal d)  -> return $ Just [T.toLower $ dateToText d]
++      Just (DateVal d)  -> return $ Just [dateToText d]
+       Just SubstitutedVal -> return Nothing
+
+--- Note: we do a case-insensitive sort (using toCaseFold):
+ normalizeSortKey :: Text -> [Text]
+-normalizeSortKey = filter (not . T.null) . T.split isWordSep . T.toCaseFold
++normalizeSortKey = filter (not . T.null) . T.split isWordSep
+  where
+   isWordSep c = isSpace c || c == '\'' || c == '’' || c == ',' ||
+                 c == 'ʾ' || c == 'ʿ' -- ayn/hamza in transliterated arabic
 diff --git a/src/Citeproc/Unicode.hs b/src/Citeproc/Unicode.hs
 index 70d19bb..176b001 100644
 --- a/src/Citeproc/Unicode.hs
