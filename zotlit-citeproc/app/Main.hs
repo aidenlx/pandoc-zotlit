@@ -76,7 +76,7 @@ data ListMode = NoList | FullList | EntryOrder
 -- text of that Cite is not read; the text of a Cite inside a prefix or a suffix is, because citeproc formats only the outer
 -- one. citationNoteNum counts the citations as the reader does: the note styles need it.
 -- The last argument chooses what follows the citations, at the end of the answer in a Div with the id "refs": nothing (0),
--- the reference list of the same citeproc call (1), or that list with empty entries, whose ids give its order (2).
+-- the reference list of the same citeproc call (1), or the entry Divs of that list, of which only the ids and their order mean something (2).
 renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
 renderCitations bp bl ip il sp sl lp ll mode = respond $ do
   listMode <- case mode of
