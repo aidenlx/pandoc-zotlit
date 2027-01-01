@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh [out dir]: builds module.wasm of ZotLit from this checkout, in one command.
-# Needs GNU patch, alex 3.5, happy 2 and the ghc-wasm-meta that flake.lock of this Pandoc release locks. Nix gives all of them:
+# Needs curl, shasum, tar and git. Nix supplies GNU patch, alex 3.5, happy 2 and the ghc-wasm-meta pinned by flake.lock:
 #   nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnupatch
 # Without Nix, setup.sh of that ghc-wasm-meta with FLAVOUR=9.14 puts the toolchain in $GHC_WASM (default ~/.ghc-wasm).
 # STORE = package store of cabal (an empty one gives a cold build). DIST = name of the dist folder.
@@ -12,6 +12,7 @@ features="--mvp-features --enable-mutable-globals --enable-nontrapping-float-to-
 dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations"
 step() { printf '%6ds  %s\n' $SECONDS "$1"; }
 
+bash "$here/citeproc.sh"
 wasm32-wasi-cabal ${STORE:+--store-dir="$STORE"} build exe:zotlit-citeproc --project-file=cabal.project.zotlit --builddir="$dist" < /dev/null > "$out/cabal.log" 2>&1 || { tail -40 "$out/cabal.log"; exit 1; }
 cp "$(find "$dist/build" -path '*/x/zotlit-citeproc/build/zotlit-citeproc/zotlit-citeproc.wasm')" "$out/1-linked.wasm"; step "GHC and wasm-ld"
 

@@ -1,0 +1,43 @@
+https://github.com/jgm/citeproc/issues/209
+
+--- /dev/null
++++ b/test/extra/name_LabelWithoutNameFollowsNames.txt
+@@ -0,0 +1,38 @@
++>>===== MODE =====>>
++citation
++<<===== MODE =====<<
++
++
++>>===== RESULT =====>>
++Doe, Smith (editors); Johnson (translator)
++<<===== RESULT =====<<
++
++
++>>===== CSL =====>>
++<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" name-form="short" version="1.0">
++  <info>
++    <id/>
++    <title/>
++    <updated>2027-01-01T00:00:00+00:00</updated>
++  </info>
++  <citation>
++    <layout>
++      <names variable="editor translator" delimiter="; ">
++        <label prefix=" (" suffix=")"/>
++      </names>
++    </layout>
++  </citation>
++</style>
++<<===== CSL =====<<
++
++
++>>===== INPUT =====>>
++[
++  {"id": "ITEM-1", "type": "book", "editor": [{"family": "Doe", "given": "Jane"}, {"family": "Smith", "given": "Ann"}], "translator": [{"family": "Johnson", "given": "Lee"}]}
++]
++<<===== INPUT =====<<
++
++
++>>===== VERSION =====>>
++1.0
++<<===== VERSION =====<<

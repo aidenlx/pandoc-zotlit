@@ -94,7 +94,7 @@ The complete source code of this build, with its build scripts:
 - ${FORK}/tree/${commit}
 - ${FORK}/archive/${commit}.tar.gz
 
-zotlit-citeproc/build.sh there builds the module. The changed files and the commits that changed them are in provenance.json, and each commit gives its date. provenance.json also names each Haskell package with its version. Their source is at https://hackage.haskell.org/package/<name>-<version>, or at the address that cabal.project of the source code gives.
+zotlit-citeproc/build.sh there builds the module. The changed files and the commits that changed them are in provenance.json, and each commit gives its date. provenance.json also names each Haskell package with its version. Each package comes from https://hackage.haskell.org/package/<name>-<version> or an address in cabal.project, except for citeproc, which cabal.project.zotlit takes from the Hackage release modified by the patch files in zotlit-citeproc/citeproc-patches.
 
 The toolchain links these libraries into the module. The folder licenses holds their licences:
 
