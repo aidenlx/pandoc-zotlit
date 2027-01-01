@@ -42,7 +42,7 @@ main = pure ()
 
 type CallPtr = Ptr CChar
 foreign export ccall renderBibliography :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
-foreign export ccall renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
+foreign export ccall renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
 
 arg :: CallPtr -> Int -> IO (Maybe B.ByteString)
 arg p n | n < 0 = pure Nothing
@@ -73,10 +73,9 @@ renderBibliography ip il sp sl lp ll = respond $ do
 -- | The first argument is the JSON of [Block]: for each citation a Para with one Cite, as the Markdown reader makes it. The
 -- text of that Cite is not read; the text of a Cite inside a prefix or a suffix is, because citeproc formats only the outer
 -- one. citationNoteNum counts the citations as the reader does: the note styles need it.
--- The answer ends with the reference list of the same citeproc call, a Div with the id "refs": a list of its own call can
--- give a work another year suffix.
-renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
-renderCitations bp bl ip il sp sl lp ll = respond $ do
+-- The last argument selects citations alone (0 or omitted), their reference list (1), or just its entry ids (2).
+renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
+renderCitations bp bl ip il sp sl lp ll bibliography = respond $ do
   Just doc <- arg bp bl
   Just items <- arg ip il
   style <- arg sp sl
@@ -85,9 +84,16 @@ renderCitations bp bl ip il sp sl lp ll = respond $ do
     either (E.throwIO . E.ErrorCall) pure (referencesFromCslJson items) >>= \rs -> rs <$ E.evaluate (length rs)
   blocks <- either (E.throwIO . E.ErrorCall) pure (eitherDecodeStrict' doc)
   convert style lang $ \st _ -> do
-    let input = Pandoc (withLang lang mempty) blocks
+    let meta = withLang lang mempty
+        style'
+          | bibliography == 1 = st
+          | otherwise = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
+        meta'
+          | bibliography == 0 = setMeta "suppress-bibliography" (MetaBool True) meta
+          | otherwise = meta
+        input = Pandoc meta' blocks
         cited = query (\x -> case x of Cite cs _ -> Set.fromList (map citationId cs); _ -> mempty) input
-    Pandoc _ out <- processCitationsWith st (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
+    Pandoc _ out <- processCitationsWith style' (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
     pure out
 
 source :: B.ByteString -> Render Text
@@ -182,4 +188,4 @@ warmUp = do
       none = -1
   with items $ \ip il -> with cites $ \cp cl -> do
     renderBibliography ip il nullPtr none nullPtr none >>= free
-    renderCitations cp cl ip il nullPtr none nullPtr none >>= free
+    renderCitations cp cl ip il nullPtr none nullPtr none 0 >>= free
