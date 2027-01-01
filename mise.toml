@@ -1,0 +1,38 @@
+min_version = "2026.9.17"
+
+[tools]
+ghcup = { version = "0.2.6.2", postinstall = { run = "mise run toolchain", when = "always" } }
+"conda:patch" = "2.8"
+"conda:zstd" = "1.5.7"
+
+[env]
+GHC_NATIVE = "9.14.2"
+GHC_WASM = "{{config_root}}/.ghc-wasm"
+_.path = ["{{env.HOME}}/.cache/zotlit-ghc/native-9.14.2/bin"]
+
+[tasks.toolchain]
+description = "Install the WASM GHC that flake.lock pins and native GHC $GHC_NATIVE with alex and happy, once per machine, into ~/.cache/zotlit-ghc; link .ghc-wasm, which build.sh reads as GHC_WASM"
+run = '''
+set -euo pipefail
+cache="$HOME/.cache/zotlit-ghc"
+rev=$(python3 -c 'import json; print(json.load(open("flake.lock"))["nodes"]["ghc-wasm-meta"]["locked"]["rev"])')
+wasm="$cache/wasm-$rev"
+if [ ! -f "$wasm/.complete" ]; then
+  mkdir -p "$cache"
+  src=$(mktemp -d "$cache/setup.XXXXXXXX")
+  trap 'rm -rf "$src"' EXIT
+  curl -fsSL --retry 5 "https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta/-/archive/$rev/ghc-wasm-meta-$rev.tar.gz" | tar xz -C "$src" --strip-components=1
+  (cd "$src" && TMPDIR="$src" npm_config_cache="$cache/npm" FLAVOUR=9.14 PREFIX="$wasm" ./setup.sh)
+  touch "$wasm/.complete"
+fi
+ln -sfn "$wasm" .ghc-wasm
+native="$cache/native-$GHC_NATIVE"
+[ -x "$native/bin/ghc" ] || GHCUP_INSTALL_BASE_PREFIX="$cache" ghcup install ghc "$GHC_NATIVE" --isolate "$native"
+if [ ! -x "$native/bin/alex" ] || [ ! -x "$native/bin/happy" ]; then
+  export CABAL_DIR="$cache/cabal-native"
+  "$wasm/cabal/bin/cabal" update
+  "$wasm/cabal/bin/cabal" install --with-compiler="$native/bin/ghc" --installdir="$native/bin" --install-method=copy alex-3.5.4.2 happy-2.2
+fi
+"$wasm/wasm32-wasi-ghc/bin/wasm32-wasi-ghc" --version
+"$native/bin/ghc" --version
+'''
