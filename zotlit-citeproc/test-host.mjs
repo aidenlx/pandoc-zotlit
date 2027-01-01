@@ -5,8 +5,9 @@ const decoder = new TextDecoder();
 const text = (memory, p, n) => decoder.decode(new Uint8Array(memory.buffer, p, n));
 const collators = new Map();
 export const tags = new Set();
+export const sortKeys = new Set();
 
-export function makeHost(getMemory, seen) {
+export function makeHost(getMemory, seen, keys) {
   function collate(a, n, b, m, lang, len) {
     const memory = getMemory();
     const tag = text(memory, lang, len);
@@ -16,13 +17,16 @@ export function makeHost(getMemory, seen) {
         sensitivity: "base", ignorePunctuation: true, numeric: true,
       }));
     }
-    return collators.get(tag).compare(text(memory, a, n), text(memory, b, m));
+    const left = text(memory, a, n);
+    const right = text(memory, b, m);
+    keys?.add(left).add(right);
+    return collators.get(tag).compare(left, right);
   }
   return { collate };
 }
 
 const { instance } = await WebAssembly.instantiate(read("./out/module.wasm"), {
-  host: makeHost(() => wasm.memory, tags),
+  host: makeHost(() => wasm.memory, tags, sortKeys),
 });
 const wasm = instance.exports;
 

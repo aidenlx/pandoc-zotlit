@@ -1,23 +1,114 @@
+diff --git a/citeproc.cabal b/citeproc.cabal
+index 7631da1..e53dab3 100644
+--- a/citeproc.cabal
++++ b/citeproc.cabal
+@@ -74,6 +74,7 @@ library
+                      , file-embed
+                      , pandoc-types >= 1.22 && < 1.25
+                      , unicode-collation >= 0.1.3 && < 0.2
++                     , unicode-data
+                      -- , pretty-show
+   if flag(icu)
+      build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 07d22b7..161b778 100644
+index 07d22b7..584e3bf 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
-@@ -112,7 +112,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
+@@ -22,7 +22,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
+                   partition, sort, (\\))
+ import Data.Text (Text)
+ import qualified Data.Text as T
+-import Data.Char (isSpace, isDigit, isUpper, isLower, isLetter,
++import Data.Char (isAscii, isSpace, isDigit, isUpper, isLower, isLetter,
+                   ord, chr)
+ import Text.Printf (printf)
+ import Control.Applicative
+@@ -40,6 +40,7 @@ data Context a =
+   Context
+   { contextLocale              :: Locale
+   , contextCollate             :: [SortKeyValue] -> [SortKeyValue] -> Ordering
++  , contextSortLanguage        :: Text
+   , contextAbbreviations       :: Maybe Abbreviations
+   , contextStyleOptions        :: StyleOptions
+   , contextMacros              :: M.Map Text [Element a]
+@@ -112,7 +113,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
  initialContext style mblang =
    Context
    { contextLocale              = mergeLocales mblang style
 -  , contextCollate             = compSortKeyValues (Unicode.comp mblang)
-+  , contextCollate             = compSortKeyValues $
-+      Unicode.comp (mblang <|> styleDefaultLocale (styleOptions style))
++  , contextCollate             = compSortKeyValues (Unicode.comp sortLang)
++  , contextSortLanguage        = maybe "en" langLanguage sortLang
    , contextAbbreviations       = styleAbbreviations style
    , contextStyleOptions        = styleOptions style
    , contextMacros              = styleMacros style
-@@ -1257,12 +1258,11 @@ evalSortKey citeId (SortKeyVariable sortdir var) = do
+@@ -125,6 +127,8 @@ initialContext style mblang =
+   , contextSubstituteNamesForm = Nothing
+   , contextNameFormat          = styleNameFormat (styleOptions style)
+   }
++ where
++  sortLang = mblang <|> styleDefaultLocale (styleOptions style)
+
+ initialState :: ReferenceMap a -> EvalState a
+ initialState refmap =
+@@ -1212,18 +1216,25 @@ evalSortKeys :: CiteprocOutput a
+              => Layout a
+              -> ItemId
+              -> Eval a [SortKeyValue]
+-evalSortKeys layout citeId =
++evalSortKeys layout citeId = do
++  ref <- gets (lookupReference citeId . stateRefMap)
++  fallback <- asks contextSortLanguage
++  let language = fromMaybe "" (ref >>= lookupVariable "language" >>= valToText)
++      primary = T.takeWhile (\c -> isAscii c && isLetter c) language
++      lang = if T.null primary then fallback else T.toLower primary
++      normalize = normalizeSortKey . Unicode.lowerSortKey lang
+   withRWST (\ctx st -> (ctx{ contextInSortKey = True
+                            , contextNameFormat =
+                                layoutNameFormat (layoutOptions layout)
+                             }, st)) $
+-    mapM (evalSortKey citeId) (layoutSortKeys layout)
++    mapM (evalSortKey normalize citeId) (layoutSortKeys layout)
+
+ evalSortKey :: CiteprocOutput a
+-            => ItemId
++            => (Text -> [Text])
++            -> ItemId
+             -> SortKey a
+             -> Eval a SortKeyValue
+-evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
++evalSortKey normalize citeId (SortKeyMacro sortdir nameformat macroname) = do
+   macros <- asks contextMacros
+   elts <- case M.lookup macroname macros of
+             Nothing -> [] <$ warn ("undefined macro " <> macroname)
+@@ -1233,7 +1244,7 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+     Nothing  -> return $ SortKeyValue sortdir Nothing
+     Just ref -> do
+         locale <- asks contextLocale
+-        k <- normalizeSortKey . toText .
++        k <- normalize . toText .
+               renderOutput defaultCiteprocOptions locale . grouped
+               <$> withRWS newContext (eElements elts)
+         return $ SortKeyValue sortdir (Just k)
+@@ -1246,23 +1257,22 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+               M.lookup "language" (referenceVariables ref) >>=
+                  valToText >>= eitherToMaybe . parseLang
+           })
+-evalSortKey citeId (SortKeyVariable sortdir var) = do
++evalSortKey normalize citeId (SortKeyVariable sortdir var) = do
+   refmap <- gets stateRefMap
+   SortKeyValue sortdir <$>
+     case lookupReference citeId refmap >>= lookupVariable var of
+       Nothing           -> return Nothing
+-      Just (TextVal t)  -> return $ Just $ normalizeSortKey t
++      Just (TextVal t)  -> return $ Just $ normalize t
+       Just (NumVal  i)  -> return $ Just [T.pack $ printf "%09d" i]
+-      Just (FancyVal x) -> return $ Just $ normalizeSortKey $ toText x
++      Just (FancyVal x) -> return $ Just $ normalize $ toText x
        Just (NamesVal ns) ->
-         Just . normalizeSortKey . mconcat . intersperse "," . map T.unwords
+-        Just . normalizeSortKey . mconcat . intersperse "," . map T.unwords
++        Just . normalize . mconcat . intersperse "," . map T.unwords
               <$> mapM getNamePartSortOrder ns
--      Just (DateVal d)  -> return $ Just [T.toLower $ dateToText d]
-+      Just (DateVal d)  -> return $ Just [dateToText d]
+       Just (DateVal d)  -> return $ Just [T.toLower $ dateToText d]
        Just SubstitutedVal -> return Nothing
 
 --- Note: we do a case-insensitive sort (using toCaseFold):
@@ -28,10 +119,18 @@ index 07d22b7..161b778 100644
    isWordSep c = isSpace c || c == '\'' || c == '’' || c == ',' ||
                  c == 'ʾ' || c == 'ʿ' -- ayn/hamza in transliterated arabic
 diff --git a/src/Citeproc/Unicode.hs b/src/Citeproc/Unicode.hs
-index 70d19bb..176b001 100644
+index 70d19bb..c895290 100644
 --- a/src/Citeproc/Unicode.hs
 +++ b/src/Citeproc/Unicode.hs
-@@ -15,11 +15,13 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
+@@ -7,6 +7,7 @@ module Citeproc.Unicode
+     lookupLang,
+     toUpper,
+     toLower,
++    lowerSortKey,
+     comp
+   )
+ where
+@@ -15,11 +16,16 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
  import qualified Data.Text.ICU as ICU
  import qualified Data.Text.ICU.Collate as ICUC
  #else
@@ -44,10 +143,60 @@ index 70d19bb..176b001 100644
  import Data.Text (Text)
  import qualified Data.Text as T
 -import Data.Maybe (fromMaybe)
++import Unicode.Char.Case (isLowerCase, isUpperCase)
++import Unicode.Char.General (GeneralCategory(..), generalCategory)
++import Unicode.Char.Normalization (combiningClass)
 
  #ifdef MIN_VERSION_text_icu
  toICULocale :: Maybe Lang -> ICU.LocaleName
-@@ -64,12 +66,16 @@ comp mblang = ICU.collate collator
+@@ -55,6 +61,46 @@ toLower mblang = T.toLower .
+     _         -> id
+ #endif
+
++lowerSortKey :: Text -> Text -> Text
++lowerSortKey lang = T.toLower . tailor . finalSigma
++ where
++  tailor
++    | lang `elem` ["tr", "tur", "az", "aze", "azj"] = T.pack . turkic . T.unpack
++    | lang `elem` ["lt", "lit"] = T.pack . lithuanian . T.unpack
++    | otherwise = id
++  turkic [] = []
++  turkic ('İ':xs) = 'i' : turkic xs
++  turkic ('I':xs) =
++    case span (\c -> combiningClass c `notElem` [0, 230]) xs of
++      (marks, '\x307':rest) -> 'i' : marks ++ turkic rest
++      _ -> 'ı' : turkic xs
++  turkic (c:xs) = c : turkic xs
++  lithuanian [] = []
++  lithuanian ('Ì':xs) = "i\x307\x300" ++ lithuanian xs
++  lithuanian ('Í':xs) = "i\x307\x301" ++ lithuanian xs
++  lithuanian ('Ĩ':xs) = "i\x307\x303" ++ lithuanian xs
++  lithuanian (c:xs)
++    | c `elem` ['I','J','Į']
++    , any ((== 230) . combiningClass) (takeWhile ((/= 0) . combiningClass) xs)
++    = c : '\x307' : lithuanian xs
++    | otherwise = c : lithuanian xs
++
++finalSigma :: Text -> Text
++finalSigma t
++  | T.any (== 'Σ') t = T.pack (go False (T.unpack t))
++  | otherwise = t
++ where
++  go _ [] = []
++  go True ('Σ':xs) | not (nextCased xs) = 'ς' : go True xs
++  go prev (x:xs) = x : go (if ignorable x then prev else cased x) xs
++  nextCased xs = case dropWhile ignorable xs of
++                   [] -> False
++                   x:_ -> cased x
++  cased c = isLowerCase c || isUpperCase c || generalCategory c == TitlecaseLetter
++  ignorable c = generalCategory c `elem` [NonSpacingMark, EnclosingMark, Format,
++                                          ModifierLetter, ModifierSymbol] ||
++                c `elem` ("'.:··՟״‘’․‧︓﹒﹕＇．：" :: String)
++
+ comp :: Maybe Lang -> Text -> Text -> Ordering
+ #ifdef MIN_VERSION_text_icu
+ comp mblang = ICU.collate collator
+@@ -64,12 +110,16 @@ comp mblang = ICU.collate collator
            Just "noignore" -> ICUC.NonIgnorable
            _ -> ICUC.Shifted
  #else

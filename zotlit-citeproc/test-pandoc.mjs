@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WASI } from "node:wasi";
-import { book, call, cite, makeHost, para, read, style, tags } from "./test-host.mjs";
+import { book, call, cite, makeHost, para, read, sortKeys, style, tags } from "./test-host.mjs";
 
 const pandoc = await WebAssembly.compile(read("./out/pandoc.wasm"));
 const wasi = new WASI({ version: "preview1" });
@@ -19,8 +19,10 @@ const blocks = books.map(({ id }, i) => para({ ...cite(id), citationNoteNum: i +
 
 function renderBoth(books, blocks, xml, lang) {
   tags.clear();
+  sortKeys.clear();
   const doc = call("renderCitations", blocks, books, xml, lang, 1);
   const seen = new Set();
+  const keys = new Set();
   const dir = mkdtempSync(join(tmpdir(), "pandoc-"));
   try {
     writeFileSync(join(dir, "style.csl"), xml);
@@ -35,10 +37,11 @@ function renderBoth(books, blocks, xml, lang) {
     });
     const instance = new WebAssembly.Instance(pandoc, {
       wasi_snapshot_preview1: wasi.wasiImport,
-      host: makeHost(() => instance.exports.memory, seen),
+      host: makeHost(() => instance.exports.memory, seen, keys),
     });
     assert.equal(wasi.start(instance), 0);
     assert.deepEqual(seen, tags);
+    assert.deepEqual(keys, sortKeys);
     const exported = JSON.parse(readFileSync(join(dir, "export.json"), "utf8"));
     return [doc.blocks, exported.blocks];
   } finally {
@@ -72,18 +75,66 @@ for (const name of ["apa", "chicago-note-bibliography", "ieee"]) {
 const apa = style("apa");
 const turkish = apa.replace("<style ", '<style default-locale="tr-TR" ');
 const names = ["izmir", "ışık", "İleri", "Ilgaz"].map(name => book(name, name));
-const group = [para(...names.map(({ id }) => ({ ...cite(id), citationSuffix: [] })))];
+const group = items => [para(...items.map(({ id }) => ({ ...cite(id), citationSuffix: [] })))];
 const turkishOrder = ["Ilgaz", "ışık", "İleri", "izmir"];
 const controlOrder = ["İleri", "Ilgaz", "izmir", "ışık"];
-for (const [csl, lang, order] of [
-  [apa, "tr-TR", turkishOrder], [turkish, undefined, turkishOrder],
-  [turkish, "en-US", controlOrder], [apa, "de-DE", controlOrder],
-]) {
-  for (const [citation, refs] of renderBoth(names, group, csl, lang)) {
+
+function checkNames(items, csl, lang, order) {
+  for (const [citation, refs] of renderBoth(items, group(items), csl, lang)) {
     assert.deepEqual(refs.c[1].map(entry => entry.c[0][0]), order.map(name => "ref-" + name));
     const rendered = JSON.stringify(citation.c[0].c[1]);
-    assert.deepEqual(rendered.match(/izmir|ışık|İleri|Ilgaz/gu), order);
+    assert.deepEqual(rendered.match(/\p{L}+/gu).filter(word => order.includes(word)), order);
   }
   assert.deepEqual([...tags], [lang ?? "tr-TR"]);
   console.log("apa", lang ?? "tr-TR default", "matched bibliography and grouped citation", order);
+}
+
+checkNames(names, apa, "tr-TR", turkishOrder);
+checkNames(names, turkish, undefined, turkishOrder);
+checkNames(names, turkish, "en-US", controlOrder);
+checkNames(names, apa, "de-DE", controlOrder);
+checkNames(names, apa, "az-AZ", turkishOrder);
+checkNames(names.map(b => ({ ...b, language: "en" })), apa, "tr-TR", ["ışık", "İleri", "Ilgaz", "izmir"]);
+checkNames(names.map(b => ({ ...b, language: "tr" })), apa, "tr-TR", turkishOrder);
+
+function author(family, given, year) {
+  return { ...book(family, family), author: [{ family, given }], issued: { "date-parts": [[year]] } };
+}
+
+const welsh = [author("McHale", "Brian", 1987), author("McIntyre", "Dan", 2006)];
+const pair = [author("Işık", "Ali", 2023), author("İnce", "Ayşe", 2022)];
+for (const items of [welsh, welsh.toReversed()]) {
+  checkNames(items, apa, "cy-GB", ["McIntyre", "McHale"]);
+}
+for (const items of [pair, pair.toReversed()]) {
+  checkNames(items.map(b => ({ ...b, language: "en" })), apa, "tr-TR", ["İnce", "Işık"]);
+  checkNames(items.map(b => ({ ...b, language: "tr" })), apa, "tr-TR", ["Işık", "İnce"]);
+}
+
+for (const lang of ["en-US", "de-DE"]) {
+  for (const [titles, order, years] of [
+    [["izmir", "ışık"], ["izmir", "ışık"], ["2020a", "2020b"]],
+    [["Izmir", "Işık"], ["Işık", "Izmir"], ["2020b", "2020a"]],
+  ]) {
+    const items = titles.map(title => ({ ...book(title, "Smith"), title }));
+    for (const [citation, refs] of renderBoth(items, group(items), apa, lang)) {
+      assert.deepEqual(refs.c[1].map(entry => entry.c[0][0]), order.map(title => "ref-" + title));
+      assert.deepEqual(JSON.stringify(citation.c[0].c[1]).match(/2020[ab]/g), years);
+    }
+    console.log("apa", lang, "matched titles and year letters", order, years);
+  }
+}
+
+const byTitle = apa.replace(/<sort>[\s\S]*?<\/sort>/g, '<sort><key variable="title"/></sort>');
+for (const [language, title] of [
+  ["tr-TR", "IİI\u0307I\u0323\u0307"],
+  ["az", "IİI\u0301\u0307"],
+  ["lt", "ÌÍĨI\u0301J\u0300Į\u0303"],
+  ["el", "ΟΣ-ΣΟΣ"],
+]) {
+  const items = [{ ...book("a", "Smith"), language, title }, book("b", "Jones")];
+  renderBoth(items, group(items), byTitle, "en-US");
+  const key = title.toLocaleLowerCase(language);
+  assert.ok(sortKeys.has(key), language + " expected " + key);
+  console.log("title key", language, title, key);
 }

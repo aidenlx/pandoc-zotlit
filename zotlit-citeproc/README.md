@@ -25,8 +25,10 @@ new Intl.Collator(tag, {
 })
 ```
 
-Use the same [host adapter](test-host.mjs) for both modules. Each module
-selects the request language, then the style's default locale, then `en-US`.
+Use the same [host adapter](test-host.mjs) for both modules. For comparison,
+each module selects the request language, then the style's default locale,
+then `en-US`. Before comparison, the module lowercases each sort key with
+the item's language if present, or the comparison language otherwise.
 Keep the comparison consistent for the life of the instance.
 
 - For [the CLI](test-pandoc.mjs) (`pandoc.wasm`), supply `host.collate` in
