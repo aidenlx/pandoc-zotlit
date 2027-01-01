@@ -73,6 +73,8 @@ renderBibliography ip il sp sl lp ll = respond $ do
 -- | The first argument is the JSON of [Block]: for each citation a Para with one Cite, as the Markdown reader makes it. The
 -- text of that Cite is not read; the text of a Cite inside a prefix or a suffix is, because citeproc formats only the outer
 -- one. citationNoteNum counts the citations as the reader does: the note styles need it.
+-- The answer ends with the reference list of the same citeproc call, a Div with the id "refs": a list of its own call can
+-- give a work another year suffix.
 renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> IO CallPtr
 renderCitations bp bl ip il sp sl lp ll = respond $ do
   Just doc <- arg bp bl
@@ -83,11 +85,9 @@ renderCitations bp bl ip il sp sl lp ll = respond $ do
     either (E.throwIO . E.ErrorCall) pure (referencesFromCslJson items) >>= \rs -> rs <$ E.evaluate (length rs)
   blocks <- either (E.throwIO . E.ErrorCall) pure (eitherDecodeStrict' doc)
   convert style lang $ \st _ -> do
-    let input = Pandoc (setMeta "suppress-bibliography" (MetaBool True) $ withLang lang mempty) blocks
+    let input = Pandoc (withLang lang mempty) blocks
         cited = query (\x -> case x of Cite cs _ -> Set.fromList (map citationId cs); _ -> mempty) input
-        -- The list is dropped, but its sort keys decide the numbers and the year suffixes.
-        st' = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
-    Pandoc _ out <- processCitationsWith st' (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
+    Pandoc _ out <- processCitationsWith st (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
     pure out
 
 source :: B.ByteString -> Render Text
