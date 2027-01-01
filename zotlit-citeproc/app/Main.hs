@@ -70,12 +70,20 @@ renderBibliography ip il sp sl lp ll = respond $ do
     Pandoc meta _ <- readCslJson def . (: []) . (,) ("/stdin" :: FilePath) =<< source items
     pure (referenceList st mblang (referencesFromMeta meta))
 
+data ListMode = NoList | FullList | EntryOrder
+
 -- | The first argument is the JSON of [Block]: for each citation a Para with one Cite, as the Markdown reader makes it. The
 -- text of that Cite is not read; the text of a Cite inside a prefix or a suffix is, because citeproc formats only the outer
 -- one. citationNoteNum counts the citations as the reader does: the note styles need it.
--- The last argument selects citations alone (0 or omitted), their reference list (1), or just its entry ids (2).
+-- The last argument chooses what follows the citations, at the end of the answer in a Div with the id "refs": nothing (0),
+-- the reference list of the same citeproc call (1), or that list with empty entries, whose ids give its order (2).
 renderCitations :: CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> CallPtr -> Int -> Int -> IO CallPtr
-renderCitations bp bl ip il sp sl lp ll bibliography = respond $ do
+renderCitations bp bl ip il sp sl lp ll mode = respond $ do
+  listMode <- case mode of
+    0 -> pure NoList
+    1 -> pure FullList
+    2 -> pure EntryOrder
+    _ -> E.throwIO (E.ErrorCall ("Invalid reference list mode: " <> show mode))
   Just doc <- arg bp bl
   Just items <- arg ip il
   style <- arg sp sl
@@ -85,12 +93,11 @@ renderCitations bp bl ip il sp sl lp ll bibliography = respond $ do
   blocks <- either (E.throwIO . E.ErrorCall) pure (eitherDecodeStrict' doc)
   convert style lang $ \st _ -> do
     let meta = withLang lang mempty
-        style'
-          | bibliography == 1 = st
-          | otherwise = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
-        meta'
-          | bibliography == 0 = setMeta "suppress-bibliography" (MetaBool True) meta
-          | otherwise = meta
+        emptyEntries = st { C.styleBibliography = (\l -> l { C.layoutElements = [] }) <$> C.styleBibliography st }
+        (style', meta') = case listMode of
+          NoList -> (emptyEntries, setMeta "suppress-bibliography" (MetaBool True) meta)
+          FullList -> (st, meta)
+          EntryOrder -> (emptyEntries, meta)
         input = Pandoc meta' blocks
         cited = query (\x -> case x of Cite cs _ -> Set.fromList (map citationId cs); _ -> mempty) input
     Pandoc _ out <- processCitationsWith style' (filter ((`Set.member` cited) . C.unItemId . C.referenceId) refs) input
