@@ -9,10 +9,11 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; out="${1:-$here/out}"; mkdir -p "$out"; out="$(cd "$out" && pwd)"; cd "$here/.."
 if ! command -v wasm32-wasi-cabal > /dev/null; then set +u; . "${GHC_WASM:-$HOME/.ghc-wasm}/env"; set -u; fi
 features="--mvp-features --enable-mutable-globals --enable-nontrapping-float-to-int --enable-simd --enable-bulk-memory --enable-bulk-memory-opt --enable-sign-ext --enable-reference-types --enable-multivalue --enable-extended-const --enable-call-indirect-overlong"
-dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations"
+dist="${DIST:-dist-zotlit}"; calls="memory malloc free renderBibliography renderCitations openSession editSession"
 step() { printf '%6ds  %s\n' $SECONDS "$1"; }
 
-bash "$here/citeproc.sh"
+# Only this reactor links host_compare. The Pandoc CLI uses built-in collation.
+bash "$here/citeproc.sh" "$here/citeproc-patches/reactor/session.patch"
 wasm32-wasi-cabal ${STORE:+--store-dir="$STORE"} build exe:zotlit-citeproc --project-file=cabal.project.zotlit --builddir="$dist" < /dev/null > "$out/cabal.log" 2>&1 || { tail -40 "$out/cabal.log"; exit 1; }
 cp "$(find "$dist/build" -path '*/x/zotlit-citeproc/build/zotlit-citeproc/zotlit-citeproc.wasm')" "$out/1-linked.wasm"; step "GHC and wasm-ld"
 

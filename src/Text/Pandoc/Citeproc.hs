@@ -7,6 +7,12 @@
 module Text.Pandoc.Citeproc
   ( processCitations,
     processCitationsWith,
+    getCiteprocLang,
+    prepareReferences,
+    otherIds,
+    getCitations,
+    insertCitations,
+    removeQuoteSpan,
     getStyle,
     referencesFromCslJson,
     referencesFromMeta,
@@ -72,21 +78,9 @@ processCitationsWith style refs' (Pandoc meta bs) = do
   mblang <- getCiteprocLang meta
   let locale = Citeproc.mergeLocales mblang style
 
-  let addQuoteSpan (Quoted _ xs) = Span ("",["csl-quoted"],[]) xs
-      addQuoteSpan x = x
-  let refs = map (walk addQuoteSpan) refs'
-
-  let otherIdsMap = foldr (\ref m ->
-                             case T.words . extractText <$>
-                                  M.lookup "other-ids"
-                                      (referenceVariables ref) of
-                                Nothing  -> m
-                                Just ids -> foldr
-                                  (\id' ->
-                                    M.insert id' (referenceId ref)) m ids)
-                          M.empty refs
+  let refs = prepareReferences refs'
   let meta' = deleteMeta "nocite" meta
-  let citations = getCitations locale otherIdsMap $ Pandoc meta' bs
+  let citations = getCitations locale (otherIds refs) $ Pandoc meta' bs
 
 
   let linkCites = maybe False truish (lookupMeta "link-citations" meta) &&
@@ -111,22 +105,40 @@ processCitationsWith style refs' (Pandoc meta bs) = do
                      B.divWith ("ref-" <> ident,["csl-entry"],[]) . B.para .
                          insertSpace $ out)
                       (resultBibliography result)
-  let moveNotes = maybe (styleIsNoteStyle sopts) truish
-                   (lookupMeta "notes-after-punctuation" meta)
   let cits = resultCitations result
 
   let metanocites = lookupMeta "nocite" meta
   let Pandoc meta'' bs' =
-         maybe id (setMeta "nocite") metanocites .
-         walk (mvPunct moveNotes locale) .
-         (if styleIsNoteStyle sopts
-             then walk addNote .  walk deNote
-             else id) .
-         evalState (walkM insertResolvedCitations $ Pandoc meta' bs)
-         $ cits
+         maybe id (setMeta "nocite") metanocites $
+         insertCitations style locale cits (Pandoc meta' bs)
   return $ walk removeQuoteSpan
          $ insertRefs refkvs classes (B.toList bibs)
          $ Pandoc meta'' bs'
+
+prepareReferences :: [Reference Inlines] -> [Reference Inlines]
+prepareReferences = map (walk addQuoteSpan)
+ where
+  addQuoteSpan (Quoted _ xs) = Span ("",["csl-quoted"],[]) xs
+  addQuoteSpan x = x
+
+otherIds :: [Reference Inlines] -> M.Map Text ItemId
+otherIds = foldr addIds M.empty
+ where
+  addIds ref m = case M.lookup "other-ids" (referenceVariables ref) of
+    Nothing -> m
+    Just ids -> foldr (\key -> M.insert key (referenceId ref)) m
+                      (T.words (extractText ids))
+
+insertCitations :: Style Inlines -> Locale -> [Inlines] -> Pandoc -> Pandoc
+insertCitations style locale cits doc =
+  walk (mvPunct moveNotes locale) .
+  (if styleIsNoteStyle sopts then walk addNote . walk deNote else id) $
+  evalState (walkM insertResolvedCitations doc) cits
+ where
+  Pandoc meta _ = doc
+  sopts = styleOptions style
+  moveNotes = maybe (styleIsNoteStyle sopts) truish
+                   (lookupMeta "notes-after-punctuation" meta)
 
 removeQuoteSpan :: Inline -> Inline
 removeQuoteSpan (Span ("",["csl-quoted"],[]) xs) = Span nullAttr xs

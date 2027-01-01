@@ -33,7 +33,7 @@ jobs:
         if: github.ref_type == 'branch'
         with:
           path: ~/.ghc-wasm/.cabal/store
-          key: cabal-store-${{ matrix.package }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'cabal.project', 'cabal.project.zotlit', 'pandoc.cabal', 'zotlit-citeproc/**/*.cabal', 'zotlit-citeproc/citeproc.sh', 'zotlit-citeproc/citeproc-patches/*.patch', 'wasm/patches/*') }}
+          key: cabal-store-${{ matrix.package }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'cabal.project', 'cabal.project.zotlit', 'pandoc.cabal', 'zotlit-citeproc/**/*.cabal', 'zotlit-citeproc/citeproc.sh', 'zotlit-citeproc/citeproc-patches/**/*.patch', 'wasm/patches/*') }}
           restore-keys: cabal-store-${{ matrix.package }}-${{ runner.os }}-${{ runner.arch }}-
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # The toolchain that flake.lock pins, as the wasm job of .circleci/config.yml takes it.
@@ -42,7 +42,8 @@ jobs:
           SNAPSHOT: warm
         run: >-
           nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnupatch --command
-          bash -c "wasm32-wasi-cabal update && bash zotlit-citeproc/build.sh && node zotlit-citeproc/pack.mjs && bash zotlit-citeproc/test-citeproc.sh"
+          bash -c "wasm32-wasi-cabal update && bash zotlit-citeproc/build.sh &&
+          node zotlit-citeproc/test-session.mjs && node zotlit-citeproc/pack.mjs && bash zotlit-citeproc/test-citeproc.sh"
       - if: matrix.package == 'pandoc'
         run: |
           nix shell --inputs-from . ghc-wasm-meta nixpkgs#gnumake nixpkgs#gnupatch --command bash -euc '
