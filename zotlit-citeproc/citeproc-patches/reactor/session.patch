@@ -73,7 +73,7 @@ index ed47492..adeef8b 100644
 +replay :: CiteprocOutput a => Session a -> Int -> Citation a -> Maybe a
 +replay (Session style lang format memo) = replayOne format style lang memo
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index d250f32..628326e 100644
+index e0d3448..9e7f5dc 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -4,9 +4,16 @@
@@ -92,9 +92,9 @@ index d250f32..628326e 100644
  where
 +import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
  import Citeproc.Types
+ import Citeproc.Locale (getLocale)
  import Citeproc.Style (mergeLocales)
- import qualified Citeproc.Unicode as Unicode
-@@ -52,8 +59,69 @@ data Context a =
+@@ -53,8 +60,69 @@ data Context a =
    , contextInBibliography      :: Bool
    , contextSubstituteNamesForm :: Maybe NamesFormat
    , contextNameFormat          :: NameFormat
@@ -164,7 +164,7 @@ index d250f32..628326e 100644
  -- used internally for group elements, which
  -- are skipped if (a) the group calls a variable
  -- but (b) all of the variables called are empty.
-@@ -79,6 +147,9 @@ data EvalState a =
+@@ -80,6 +148,9 @@ data EvalState a =
    -- ^ tracks whether an identifier (DOI,PMCID,PMID,URL) has yet been used
    , stateUsedTitle      :: Bool
    -- ^ tracks whether the item title has yet been used
@@ -174,7 +174,7 @@ index d250f32..628326e 100644
    } deriving (Show)
 
 
-@@ -106,11 +177,59 @@ evalStyle style mblang refs' citations =
+@@ -107,11 +178,59 @@ evalStyle style mblang refs' citations =
    (refs, refmap) = makeReferenceMap (refs' ++ extractItemData citations)
    ((citationOs, bibliographyOs), warnings) =
      evalRWS (evalCitationsAndBibliography style refs citations)
@@ -220,7 +220,7 @@ index d250f32..628326e 100644
 +               disambiguateCitations style bibIds sorted)
 +      (initialContext (Just (finish . finalizeCitation style . collapse)) style mblang)
 +      (initialState old refmap)
-+  collapse o = headDef o (collapseCitations style [o])
++  collapse o = headDef o (collapseCitations (mergeLocales mblang style) style [o])
 +  memo' = (stateMemo st){ memoReferences = given }
 +
 +-- | Equality that first looks whether both are one object.
@@ -239,7 +239,7 @@ index d250f32..628326e 100644
    Context
    { contextLocale              = mergeLocales mblang style
    , contextCollate             = compSortKeyValues (Unicode.comp sortLang)
-@@ -126,12 +245,13 @@ initialContext style mblang =
+@@ -127,12 +246,13 @@ initialContext style mblang =
    , contextInBibliography      = False
    , contextSubstituteNamesForm = Nothing
    , contextNameFormat          = styleNameFormat (styleOptions style)
@@ -255,7 +255,7 @@ index d250f32..628326e 100644
    EvalState
    { stateVarCount = VarCount 0 0
    , stateLastCitedMap = mempty
-@@ -142,6 +262,9 @@ initialState refmap =
+@@ -143,6 +263,9 @@ initialState refmap =
    , stateUsedYearSuffix = False
    , stateUsedIdentifier = False
    , stateUsedTitle = False
@@ -265,35 +265,38 @@ index d250f32..628326e 100644
    }
 
  -- | The main processing pipeline.  The order of the phases matters:
-@@ -154,14 +277,23 @@ evalCitationsAndBibliography :: CiteprocOutput a
+@@ -155,16 +278,25 @@ evalCitationsAndBibliography :: CiteprocOutput a
                               -> [Citation a]
                               -> Eval a ([Output a], [(Text, Output a)])
  evalCitationsAndBibliography style refs citations = do
+-  let citeOrderIds = idsInCitationOrder refs citations
+-  assignCitationNumbers citeOrderIds
+-  bibIds <- sortBibliography style refs citeOrderIds
+-  sortedCitations <- sortCitationItems style citations
+-  cs <- disambiguateCitations style bibIds sortedCitations
 +  (bibIds, sortedCitations) <- prepareCitations style refs citations
 +  cs <- map citeOutput <$> disambiguateCitations style bibIds sortedCitations
-+  let cs' = map (finalizeCitation style) (collapseCitations style cs)
-+  bs <- evalBibliography style bibIds
-+  return (cs', bs)
-+
+   locale <- asks contextLocale
+   let cs' = map (finalizeCitation style) (collapseCitations locale style cs)
+   bs <- evalBibliography style bibIds
+   return (cs', bs)
+
 +prepareCitations :: CiteprocOutput a
 +                 => Style a
 +                 -> [Reference a]
 +                 -> [Citation a]
 +                 -> Eval a ([ItemId], [Citation a])
 +prepareCitations style refs citations = do
-   let citeOrderIds = idsInCitationOrder refs citations
-   assignCitationNumbers citeOrderIds
-   bibIds <- sortBibliography style refs citeOrderIds
-   sortedCitations <- sortCitationItems style citations
--  cs <- disambiguateCitations style bibIds sortedCitations
--  let cs' = map (finalizeCitation style) (collapseCitations style cs)
--  bs <- evalBibliography style bibIds
--  return (cs', bs)
++  let citeOrderIds = idsInCitationOrder refs citations
++  assignCitationNumbers citeOrderIds
++  bibIds <- sortBibliography style refs citeOrderIds
++  sortedCitations <- sortCitationItems style citations
 +  return (bibIds, sortedCitations)
-
++
  -- | Reference ids ordered by first citation; uncited references
  -- follow in their original order.
-@@ -209,7 +341,7 @@ sortBibliography style refs citeOrderIds =
+ idsInCitationOrder :: [Reference a] -> [Citation a] -> [ItemId]
+@@ -211,7 +343,7 @@ sortBibliography style refs citeOrderIds =
        let refIds = map referenceId refs
        bibSortKeyMap <- M.fromList
                  <$> mapM (\citeId ->
@@ -302,7 +305,7 @@ index d250f32..628326e 100644
                           refIds
        sortRefs <- sortByKeys id bibSortKeyMap
        let sortedIds =
-@@ -241,7 +373,7 @@ sortCitationItems style citations = do
+@@ -243,7 +375,7 @@ sortCitationItems style citations = do
          concatMap (map citationItemId . citationItems) citations
    sortKeyMap <-
      foldM (\m citeId -> do
@@ -311,7 +314,7 @@ index d250f32..628326e 100644
                return $ M.insert citeId sk m)
             M.empty
             citeIds
-@@ -487,15 +619,17 @@ type PositionState =
+@@ -509,15 +641,17 @@ type PositionState =
  data RenderedCitation a =
    RenderedCitation
    { rcPositionState :: PositionState
@@ -332,7 +335,7 @@ index d250f32..628326e 100644
  disambiguateCitations style bibIds citations = do
    refs <- unReferenceMap <$> gets stateRefMap
    let refIds = M.keys refs
-@@ -524,13 +658,12 @@ disambiguateCitations style bibIds citations = do
+@@ -546,13 +680,12 @@ disambiguateCitations style bibIds citations = do
    -- note that citations must go first, and order must be preserved:
    -- we use a "basic item" that strips off prefixes, suffixes, locators
    let citations' = map cleanCitation citations ++ ghostCitations
@@ -348,7 +351,7 @@ index d250f32..628326e 100644
    let allNames = nubOrd $ concat allNameGroups
    let primaryNames = nubOrd $ concatMap (take 1) allNameGroups
    allCites' <-
-@@ -548,12 +681,9 @@ disambiguateCitations style bibIds citations = do
+@@ -570,12 +703,9 @@ disambiguateCitations style bibIds citations = do
             -- ambiguous with each other.  See
             -- disambiguate_PrimaryNameWithNonDroppingParticle.txt.
             let shortName v = (nameNonDroppingParticle v, nameFamily v)
@@ -364,7 +367,7 @@ index d250f32..628326e 100644
             let toHint names name =
                    if any (initialsMatch mblang name) (filter (/= name) names)
                       then
-@@ -567,7 +697,7 @@ disambiguateCitations style bibIds citations = do
+@@ -589,7 +719,7 @@ disambiguateCitations style bibIds citations = do
                           PrimaryNameWithInitials -> Just AddInitialsIfPrimary
                           PrimaryName             -> Just AddInitialsIfPrimary
                           _                       -> Just AddInitials
@@ -373,7 +376,7 @@ index d250f32..628326e 100644
                    (\names -> if length names > 1
                                   then foldr
                                      (\name ->
-@@ -577,7 +707,14 @@ disambiguateCitations style bibIds citations = do
+@@ -599,7 +729,14 @@ disambiguateCitations style bibIds citations = do
                                      mempty
                                      names
                                   else mempty) grps
@@ -389,7 +392,7 @@ index d250f32..628326e 100644
             modify $ \st ->
                st{ stateRefMap = ReferenceMap $
                     foldr
-@@ -586,7 +723,7 @@ disambiguateCitations style bibIds citations = do
+@@ -608,7 +745,7 @@ disambiguateCitations style bibIds citations = do
                       (unReferenceMap $ stateRefMap st)
                       refIds }
             -- redo citations
@@ -398,7 +401,7 @@ index d250f32..628326e 100644
 
    disambStates <- getDisambStates
    case groupAmbiguities (concatMap rcDisambData allCites') of
-@@ -597,29 +734,30 @@ disambiguateCitations style bibIds citations = do
+@@ -619,29 +756,30 @@ disambiguateCitations style bibIds citations = do
 
   where
 
@@ -440,7 +443,7 @@ index d250f32..628326e 100644
            (zip [1..] cs)
 
    -- referenceDisambiguation for each reference; a change in these is
-@@ -642,7 +780,7 @@ disambiguateCitations style bibIds citations = do
+@@ -664,7 +802,7 @@ disambiguateCitations style bibIds citations = do
      newDisambs <- getDisambStates
      let changed = M.keysSet $
            M.differenceWith
@@ -449,7 +452,7 @@ index d250f32..628326e 100644
              newDisambs prevDisambs
      let isAffected = any ((`Set.member` changed) . citationItemId)
                        . citationItems
-@@ -652,8 +790,8 @@ disambiguateCitations style bibIds citations = do
+@@ -674,8 +812,8 @@ disambiguateCitations style bibIds citations = do
                result <- withRWST
                  (\ctx st -> (ctx, st{ stateLastCitedMap = lastCited
                                      , stateNoteMap = noteMap })) $
@@ -460,7 +463,7 @@ index d250f32..628326e 100644
            | otherwise = return cached
      rendered' <- mapM rerender (zip3 [1..] cs rendered)
      return (rendered', newDisambs)
-@@ -1348,6 +1486,102 @@ dateToText = mconcat . map (T.pack . go . coerce) . dateParts
+@@ -1359,6 +1497,102 @@ dateToText = mconcat . map (T.pack . go . coerce) . dateParts
      | otherwise = printf "P%09d" y
 
 
@@ -563,7 +566,7 @@ index d250f32..628326e 100644
  evalLayout :: CiteprocOutput a
              => Layout a
              -> (Int, Citation a)
-@@ -1361,10 +1595,7 @@ evalLayout layout (citationGroupNumber, citation) = local
+@@ -1372,10 +1606,7 @@ evalLayout layout (citationGroupNumber, citation) = local
    -- correctly in a citation starting with an author-only:
    -- the combination AuthorOnly [SuppressAuthor] should not
    -- count against a later Ibid citation.
@@ -575,7 +578,7 @@ index d250f32..628326e 100644
 
    let addCitationAffixes =
            maybe id (\pref xs ->
-@@ -3162,3 +3393,12 @@ eitherToMaybe :: Either a b -> Maybe b
+@@ -3179,3 +3410,12 @@ eitherToMaybe :: Either a b -> Maybe b
  eitherToMaybe (Left _) = Nothing
  eitherToMaybe (Right x) = Just x
 
@@ -587,4 +590,4 @@ index d250f32..628326e 100644
 +  let st = (initialState memo refs){ stateLastCitedMap = lastCited, stateNoteMap = notes }
 +      (out, _) = evalRWS (evalLayout (styleCitation style) (num, citation))
 +                    (initialContext Nothing style lang) st
-+  pure $ finish $ finalizeCitation style $ headDef out (collapseCitations style [out])
++  pure $ finish $ finalizeCitation style $ headDef out (collapseCitations (mergeLocales lang style) style [out])

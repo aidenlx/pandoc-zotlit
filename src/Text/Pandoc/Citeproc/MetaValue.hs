@@ -119,7 +119,7 @@ metaValueToVal :: Text -> MetaValue -> Val Inlines
 metaValueToVal k v
   | k `Set.member` dateVariables
        = DateVal $ metaValueToDate v
-  | k `Set.member` nameVariables
+  | variableType (toVariable k) == NameVariable
        = NamesVal $ metaValueToNames v
   | k == "other-ids"
        = TextVal $ fromMaybe mempty $ metaValueToText v
@@ -232,15 +232,6 @@ dateVariables :: Set.Set Text
 dateVariables = Set.fromList
   [ "accessed", "container", "event-date", "issued",
     "original-date", "submitted" ]
-
-nameVariables :: Set.Set Text
-nameVariables = Set.fromList
-  [ "author", "collection-editor", "composer",
-    "container-author", "director", "editor",
-    "editorial-director", "illustrator",
-    "interviewer", "original-author",
-    "recipient", "reviewed-author",
-    "translator" ]
 
 normalizeKey :: Text -> Text
 normalizeKey k =

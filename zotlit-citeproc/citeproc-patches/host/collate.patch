@@ -11,10 +11,10 @@ index 7631da1..e53dab3 100644
    if flag(icu)
       build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 189bed8..d250f32 100644
+index 98fe0b4..e0d3448 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
-@@ -22,7 +22,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
+@@ -23,7 +23,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
                    partition, sort, (\\))
  import Data.Text (Text)
  import qualified Data.Text as T
@@ -23,7 +23,7 @@ index 189bed8..d250f32 100644
                    ord, chr)
  import Text.Printf (printf)
  import Control.Applicative
-@@ -40,6 +40,7 @@ data Context a =
+@@ -41,6 +41,7 @@ data Context a =
    Context
    { contextLocale              :: Locale
    , contextCollate             :: [SortKeyValue] -> [SortKeyValue] -> Ordering
@@ -31,7 +31,7 @@ index 189bed8..d250f32 100644
    , contextAbbreviations       :: Maybe Abbreviations
    , contextStyleOptions        :: StyleOptions
    , contextMacros              :: M.Map Text [Element a]
-@@ -112,7 +113,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
+@@ -113,7 +114,8 @@ initialContext :: Style a -> Maybe Lang -> Context a
  initialContext style mblang =
    Context
    { contextLocale              = mergeLocales mblang style
@@ -41,7 +41,7 @@ index 189bed8..d250f32 100644
    , contextAbbreviations       = styleAbbreviations style
    , contextStyleOptions        = styleOptions style
    , contextMacros              = styleMacros style
-@@ -125,6 +127,8 @@ initialContext style mblang =
+@@ -126,6 +128,8 @@ initialContext style mblang =
    , contextSubstituteNamesForm = Nothing
    , contextNameFormat          = styleNameFormat (styleOptions style)
    }
@@ -50,7 +50,7 @@ index 189bed8..d250f32 100644
 
  initialState :: ReferenceMap a -> EvalState a
  initialState refmap =
-@@ -202,20 +206,16 @@ sortBibliography style refs citeOrderIds =
+@@ -204,20 +208,16 @@ sortBibliography style refs citeOrderIds =
    case styleBibliography style of
      Nothing -> return []
      Just biblayout -> do
@@ -73,7 +73,7 @@ index 189bed8..d250f32 100644
        assignCitationNumbers $
          case layoutSortKeys biblayout of
            (SortKeyVariable Descending "citation-number":_)
-@@ -237,7 +237,6 @@ sortCitationItems :: CiteprocOutput a
+@@ -239,7 +239,6 @@ sortCitationItems :: CiteprocOutput a
                    -> [Citation a]
                    -> Eval a [Citation a]
  sortCitationItems style citations = do
@@ -81,16 +81,16 @@ index 189bed8..d250f32 100644
    let citeIds = Set.fromList $
          concatMap (map citationItemId . citationItems) citations
    sortKeyMap <-
-@@ -246,6 +245,7 @@ sortCitationItems style citations = do
+@@ -248,6 +247,7 @@ sortCitationItems style citations = do
                return $ M.insert citeId sk m)
             M.empty
             citeIds
 +  sortGroup <- sortByKeys citationItemId sortKeyMap
-   let canGroup i1 i2
-        =   isNothing (citationItemSuffix i1) &&
-            isNothing (citationItemPrefix i2) &&
-@@ -253,14 +253,7 @@ sortCitationItems style citations = do
-            isNothing (citationItemPrefix i1)
+   locale <- asks contextLocale
+   let english = either (const mempty) id $
+                   getLocale (Lang "en" Nothing (Just "US") [] [] [])
+@@ -275,14 +275,7 @@ sortCitationItems style citations = do
+       sortGroups items = groupBy canGroup items
    let sortItems citation' =
          citation'{ citationItems =
 -                      concatMap
@@ -102,10 +102,10 @@ index 189bed8..d250f32 100644
 -                            (fromMaybe [] $ M.lookup
 -                               (citationItemId item2) sortKeyMap)))
 +                      concatMap sortGroup
-                     $ groupBy canGroup
+                     $ sortGroups
                      $ citationItems citation' }
    return $ map sortItems citations
-@@ -1208,10 +1201,39 @@ groupSuccessive isAdjacent zs =
+@@ -1219,10 +1212,39 @@ groupSuccessive isAdjacent zs =
  -- Sorting
  --
 
@@ -146,7 +146,7 @@ index 189bed8..d250f32 100644
  evalSortKeys layout citeId =
    withRWST (\ctx st -> (ctx{ contextInSortKey = True
                             , contextNameFormat =
-@@ -1222,7 +1244,7 @@ evalSortKeys layout citeId =
+@@ -1233,7 +1255,7 @@ evalSortKeys layout citeId =
  evalSortKey :: CiteprocOutput a
              => ItemId
              -> SortKey a
@@ -155,7 +155,7 @@ index 189bed8..d250f32 100644
  evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
    macros <- asks contextMacros
    elts <- case M.lookup macroname macros of
-@@ -1230,13 +1252,15 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1241,13 +1263,15 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
              Just els -> pure els
    refmap <- gets stateRefMap
    case lookupReference citeId refmap of
@@ -174,7 +174,7 @@ index 189bed8..d250f32 100644
       where
        newContext oldContext s =
          (oldContext{ contextNameFormat = combineNameFormat
-@@ -1248,21 +1272,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1259,21 +1283,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
            })
  evalSortKey citeId (SortKeyVariable sortdir var) = do
    refmap <- gets stateRefMap

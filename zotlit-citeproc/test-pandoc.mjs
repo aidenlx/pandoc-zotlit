@@ -247,3 +247,95 @@ for (const family of ["O'Neil", "O’Neil"]) {
     assert.match(JSON.stringify(refs.c[1][1]), /O’Neil/);
   }
 }
+
+const creators = `<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">
+  <macro name="creator">
+    <names variable="author">
+      <name form="short"/>
+      <substitute>
+        <names variable="guest"/>
+        <names variable="host"/>
+        <names variable="script-writer"/>
+        <text variable="title"/>
+      </substitute>
+    </names>
+  </macro>
+  <citation collapse="year" et-al-min="2" et-al-use-first="1">
+    <sort><key variable="issued"/></sort>
+    <layout delimiter="; ">
+      <text macro="creator"/>
+      <date variable="issued" prefix=" "><date-part name="year"/></date>
+    </layout>
+  </citation>
+  <bibliography>
+    <sort><key macro="creator"/></sort>
+    <layout><text macro="creator"/></layout>
+  </bibliography>
+</style>`;
+
+const broadcasts = [
+  { id: "tv", type: "broadcast", title: "A", "script-writer": [{ family: "Scriptwriter" }] },
+  { id: "podcast", type: "broadcast", title: "B", host: [{ family: "Podcaster" }] },
+  { id: "radio", type: "broadcast", title: "C", guest: [{ family: "Guest" }] },
+];
+const standalone = call("renderBibliography", broadcasts, creators).blocks.at(-1);
+assert.deepEqual(standalone.c[1].map(entry => entry.c[0][0]), ["ref-radio", "ref-podcast", "ref-tv"]);
+for (const result of renderBoth(broadcasts, group(broadcasts), creators)) {
+  assert.deepEqual(standalone, result.at(-1));
+}
+
+const located = [book("k", "Kuhn"), book("h", "He")];
+const page = { ...cite("k"), citationSuffix: [{ t: "Str", c: "," }, { t: "Space" }, { t: "Str", c: "3" }] };
+const figure = cite("h", 2, "fig.");
+const prefixFigure = { ...figure, citationPrefix: [{ t: "Str", c: "fig.\u00a02" }], citationSuffix: [] };
+const prose = para({ ...page, citationPrefix: [{ t: "Str", c: "see" }] },
+                   { ...figure, citationPrefix: [{ t: "Str", c: "cf." }] });
+for (const lang of ["de-DE", "zh-CN"]) {
+  const emphasis = { ...page, citationSuffix: [...page.citationSuffix, { t: "Str", c: ", emphasis added" }] };
+  const input = [para(page, figure), para(page, prefixFigure), prose, para(emphasis, figure)];
+  for (const [suffix, prefix, prefixed, suffixed] of renderBoth(located, input, apa, lang)) {
+    assert.match(JSON.stringify(suffix.c[0].c[1]), /He.*2020.*fig\.\s2.*Kuhn.*2020.*3/);
+    assert.match(JSON.stringify(prefix.c[0].c[1]), /fig\.\s2.*He.*Kuhn.*3/);
+    assert.match(JSON.stringify(prefixed.c[0].c[1]), /see.*Kuhn.*cf\..*He/);
+    assert.match(JSON.stringify(suffixed.c[0].c[1]), /Kuhn.*emphasis.*He/);
+  }
+}
+
+function work(year, authors, role = "author") {
+  return { id: String(year), type: "book", [role]: authors, issued: { "date-parts": [[year]] } };
+}
+
+for (const role of ["author", "guest"]) {
+  const items = [
+    work(2025, [{ family: "Nguyễn", given: "Thị Ngọc Giang" }, { family: "Lê" }], role),
+    work(2024, [{ family: "Nguyen", given: "Tran-Phu" }]),
+    work(2021, [{ family: "Nguyễn", given: "Văn Tùng" }, { family: "Trần" }]),
+  ];
+  for (const [citation] of renderBoth(items, group(items), creators, "ar")) {
+    assert.deepEqual(JSON.stringify(citation.c[0].c[1]).match(/Nguyễn|Nguyen|20\d\d/g),
+                     ["Nguyễn", "2021", "2025", "Nguyen", "2024"]);
+  }
+}
+
+function citationText(block) {
+  return block.c[0].c[1].map(inline => inline.t === "Space" ? " " : inline.c).join("");
+}
+
+const narrative = { ...cite("k"), citationMode: { t: "AuthorInText" }, citationSuffix: [] };
+const plainHe = { ...figure, citationSuffix: [] };
+const zimmer = { ...cite("z"), citationSuffix: [] };
+for (const lang of ["de-DE", "zh-CN"]) {
+  const input = [para(narrative, figure), para(narrative, plainHe), para(narrative, zimmer, figure)];
+  for (const [withFigure, plain, triple] of renderBoth([...located, book("z", "Zimmer")], input, apa, lang)) {
+    assert.equal(citationText(withFigure), "Kuhn (2020; He, 2020, fig.\u00a02)");
+    assert.equal(citationText(plain), "Kuhn (2020; He, 2020)");
+    assert.equal(citationText(triple), "Kuhn (2020; He, 2020, fig.\u00a02; Zimmer, 2020)");
+  }
+}
+
+const film = { ...work(2019, [{ family: "Martin" }], "director"), type: "motion_picture" };
+const show = { ...work(2021, [{ family: "Martin" }]), type: "broadcast", director: [{ family: "Durand" }] };
+const bothRoles = creators.replace('variable="author"', 'variable="author director"');
+for (const [citation] of renderBoth([film, show], group([film, show]), bothRoles, "fr-FR")) {
+  assert.equal(citationText(citation), "Martin 2019; MartinDurand 2021");
+}

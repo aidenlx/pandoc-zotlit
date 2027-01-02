@@ -1,0 +1,215 @@
+diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
+index 189bed8cf..98fe0b4d6 100644
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -8,6 +8,7 @@ module Citeproc.Eval
+   ( evalStyle )
+ where
+ import Citeproc.Types
++import Citeproc.Locale (getLocale)
+ import Citeproc.Style (mergeLocales)
+ import qualified Citeproc.Unicode as Unicode
+ import Control.Monad.Trans.RWS.CPS
+@@ -155,7 +156,8 @@ evalCitationsAndBibliography style refs citations = do
+   bibIds <- sortBibliography style refs citeOrderIds
+   sortedCitations <- sortCitationItems style citations
+   cs <- disambiguateCitations style bibIds sortedCitations
+-  let cs' = map (finalizeCitation style) (collapseCitations style cs)
++  locale <- asks contextLocale
++  let cs' = map (finalizeCitation style) (collapseCitations locale style cs)
+   bs <- evalBibliography style bibIds
+   return (cs', bs)
+
+@@ -230,7 +232,7 @@ sortBibliography style refs citeOrderIds =
+ -- this can make a hash out of prefixes and suffixes.
+ -- See e.g. pandoc-citeproc issue #292.
+ -- We need to first break into groups so that any item
+--- with a prefix or suffix is insulated from sorting.
++-- with prose in a prefix or suffix is insulated from sorting.
+ -- We sort the groups, then combine again.
+ sortCitationItems :: CiteprocOutput a
+                   => Style a
+@@ -246,11 +248,31 @@ sortCitationItems style citations = do
+               return $ M.insert citeId sk m)
+            M.empty
+            citeIds
+-  let canGroup i1 i2
+-       =   isNothing (citationItemSuffix i1) &&
+-           isNothing (citationItemPrefix i2) &&
+-           isNothing (citationItemSuffix i2) &&
+-           isNothing (citationItemPrefix i1)
++  locale <- asks contextLocale
++  let english = either (const mempty) id $
++                  getLocale (Lang "en" Nothing (Just "US") [] [] [])
++      labels = Set.fromList
++        [ T.toCaseFold label
++        | loc <- [locale, english]
++        , term <- ["book", "chapter", "column", "figure", "folio", "issue",
++                   "line", "note", "opus", "page", "number-of-pages",
++                   "paragraph", "part", "section", "sub-verbo", "verse", "volume"]
++        , (_, label) <- M.findWithDefault [] term (localeTerms loc) ]
++      locatorOnly affix =
++        let t = T.strip $ T.dropWhile (== ',') $ T.strip $ toText affix
++            (label, number) = T.break isDigit t
++        in not (T.null number) &&
++           (T.null label || T.toCaseFold (T.strip label) `Set.member` labels) &&
++           T.all (\c -> isDigit c || isSpace c || c `elem` ("-–,." :: String)) number
++      sortable item = all locatorOnly (citationItemPrefix item) &&
++                      all locatorOnly (citationItemSuffix item)
++      canGroup i1 i2 = sortable i1 && sortable i2
++      sortGroups (a:b:rest)
++        | citationItemType a == AuthorOnly
++        , citationItemType b == SuppressAuthor
++        , citationItemId a == citationItemId b =
++            [a] : [b] : groupBy canGroup rest
++      sortGroups items = groupBy canGroup items
+   let sortItems citation' =
+         citation'{ citationItems =
+                       concatMap
+@@ -261,19 +283,19 @@ sortCitationItems style citations = do
+                                (citationItemId item1) sortKeyMap)
+                             (fromMaybe [] $ M.lookup
+                                (citationItemId item2) sortKeyMap)))
+-                    $ groupBy canGroup
++                    $ sortGroups
+                     $ citationItems citation' }
+   return $ map sortItems citations
+
+ -- | Group and collapse items in rendered citations, if the
+ -- style calls for it.
+ collapseCitations :: CiteprocOutput a
+-                  => Style a -> [Output a] -> [Output a]
+-collapseCitations style =
++                  => Locale -> Style a -> [Output a] -> [Output a]
++collapseCitations locale style =
+   case mbcgDelim of
+     Nothing -> id
+     Just citeGroupDelim -> map
+-       (groupAndCollapseCitations citeGroupDelim
++       (groupAndCollapseCitations locale citeGroupDelim
+         (layoutYearSuffixDelimiter layoutOpts)
+         (layoutAfterCollapseDelimiter layoutOpts)
+         (layoutCollapse layoutOpts))
+@@ -944,20 +966,21 @@ data GroupingItem a =
+   { giOutput    :: Output a
+   , giHasPrefix :: Bool
+   , giHasSuffix :: Bool
+-  , giTagged    :: Maybe (Output a)
+-  , giLead      :: Text
+-    -- ^ the text the item renders before its first date (prefix
+-    -- excluded); without names it stands in the names' place
++  , giKey       :: Maybe GroupingKey
+   }
+
++data GroupingKey = RenderedNames Text | BeforeDate Text
++  deriving Eq
++
+ groupAndCollapseCitations :: forall a . CiteprocOutput a
+-                          => Text
++                          => Locale
++                          -> Text
+                           -> Maybe Text
+                           -> Maybe Text
+                           -> Maybe Collapsing
+                           -> Output a
+                           -> Output a
+-groupAndCollapseCitations citeGroupDelim yearSuffixDelim afterCollapseDelim
++groupAndCollapseCitations locale citeGroupDelim yearSuffixDelim afterCollapseDelim
+   collapsing (Formatted f xs) =
+    case collapsing of
+       Just CollapseCitationNumber ->
+@@ -983,8 +1006,7 @@ groupAndCollapseCitations citeGroupDelim yearSuffixDelim afterCollapseDelim
+     { giOutput    = x
+     , giHasPrefix = hasPrefix x
+     , giHasSuffix = hasSuffix x
+-    , giTagged    = extractTagged x
+-    , giLead      = leadingText x
++    , giKey       = extractTagged x
+     }
+
+   --   Note that we cannot assume we've sorted by name,
+@@ -1144,21 +1166,7 @@ groupAndCollapseCitations citeGroupDelim yearSuffixDelim afterCollapseDelim
+   isAdjacentCitationNumber _ _ = False
+
+   sameNames :: GroupingItem a -> GroupingItem a -> Bool
+-  sameNames x y =
+-    case (giTagged x, giTagged y) of
+-      (Just (Tagged (TagNames t1 _nf1 ns1) ws1),
+-       Just (Tagged (TagNames t2 _nf2 ns2) ws2))
+-        -> t1 == t2 && (if ns1 == ns2
+-                           then not (null ns1) || ws1 == ws2
+-                           else ws1 == ws2)
+-      -- case where it's just a date with no name or anything;
+-      -- we treat this as same name e.g. (1955a,b), but only when
+-      -- whatever precedes the dates (e.g. a title standing in for
+-      -- the author) is the same
+-      (Just (Tagged TagDate{} _), Just (Tagged TagDate{} _))
+-        -> giLead x == giLead y
+-          -- case where title is substituted
+-      _ -> False
++  sameNames x y = isJust (giKey x) && giKey x == giKey y
+
+   -- the text an item renders before its first date, prefix excluded
+   leadingText :: Output a -> Text
+@@ -1179,17 +1187,20 @@ groupAndCollapseCitations citeGroupDelim yearSuffixDelim afterCollapseDelim
+         (ts, True)  -> (ts, True)
+         (ts, False) -> let (us, d) = leadingList ys in (ts ++ us, d)
+
+-  extractTagged :: Output a -> Maybe (Output a)
++  extractTagged :: Output a -> Maybe GroupingKey
+   extractTagged x =
+     let items = [y | y@(Tagged (TagItem ty _) _) <- universe x
+                    , ty /= AuthorOnly]
+-        names = [y | y@(Tagged TagNames{} _) <- concatMap universe items]
+-        dates = [y | y@(Tagged TagDate{} _) <- concatMap universe items]
+-    in  if null items
+-           then Nothing
+-           else listToMaybe names <|> listToMaybe dates
++        parts = concatMap universe items
++    in case [y | Tagged TagNamesElement y <- parts] of
++         name:_ -> Just $ RenderedNames $ toText $
++                     renderOutput defaultCiteprocOptions locale name
++         [] | any isDate parts -> Just $ BeforeDate $ leadingText x
++            | otherwise -> Nothing
++  isDate (Tagged TagDate{} _) = True
++  isDate _ = False
+
+-groupAndCollapseCitations _ _ _ _ x = x
++groupAndCollapseCitations _ _ _ _ _ x = x
+
+ takeSeq :: Show a => (a -> a -> Bool) -> [a] -> ([a], [a])
+ takeSeq isAdjacent (x1 : x2 : rest)
+@@ -1652,8 +1663,14 @@ eElement (Element etype formatting) =
+       (:[]) <$> eLabel var termform pluralize formatting
+     EDate var dateType mbShowDateParts dps ->
+       (:[]) <$> eDate var dateType mbShowDateParts dps formatting
+-    ENames vars namesFormat subst ->
+-      (:[]) <$> eNames vars namesFormat subst formatting
++    ENames vars namesFormat subst -> do
++      names <- eNames vars namesFormat subst formatting
++      inCitation <- asks (\ctx -> not (contextInBibliography ctx ||
++                                       contextInSortKey ctx ||
++                                       contextInSubstitute ctx))
++      return [if inCitation && names /= NullOutput
++                 then Tagged TagNamesElement names
++                 else names]
+
+ withFormatting :: Formatting -> Eval a (Output a) -> Eval a (Output a)
+ withFormatting (Formatting Nothing Nothing Nothing Nothing Nothing Nothing
+diff --git a/src/Citeproc/Types.hs b/src/Citeproc/Types.hs
+index 74fe501d7..19882fe13 100644
+--- a/src/Citeproc/Types.hs
++++ b/src/Citeproc/Types.hs
+@@ -1582,6 +1582,7 @@ data Tag =
+     -- ^ marks the title of an entry, so it can be hyperlinked later
+     | TagItem CitationItemType ItemId
+     | TagName Name
++    | TagNamesElement
+     | TagNames Variable NamesFormat [Name]
+     | TagDate Date
+     | TagYearSuffix Int
+--- a/test/csl/disambiguate_InitializeWithButNoDisambiguation.expected
++++ b/test/csl/disambiguate_InitializeWithButNoDisambiguation.expected
+@@ -1 +1 @@
+-(Doe, 1965b; Doe, 1965a)
++(Doe, 1965b, 1965a)
