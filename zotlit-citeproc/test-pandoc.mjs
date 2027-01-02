@@ -198,3 +198,52 @@ for (const [language, title] of [
   assert.ok(sortKeys.has(key), language + " expected " + key);
   console.log("title key", language, title, key);
 }
+
+function shortNames(demote, direction = "ascending") {
+  return `<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text"
+                 demote-non-dropping-particle="${demote}">
+    <macro name="author-short">
+      <names variable="author"><name form="short" and="text" delimiter=", "/></names>
+    </macro>
+    <citation><layout delimiter="; "><text macro="author-short"/></layout></citation>
+    <bibliography>
+      <sort><key macro="author-short" sort="${direction}"/><key variable="title"/></sort>
+      <layout><text variable="title"/></layout>
+    </bibliography>
+  </style>`;
+}
+
+function checkOrder(items, xml, order) {
+  for (const [, refs] of renderBoth(items, group(items), xml, "en-US")) {
+    assert.deepEqual(refs.c[1].map(entry => entry.c[0][0]), order.map(id => "ref-" + id));
+  }
+}
+
+const errata = ["b", "a"].map(id => ({ id, type: "article-journal", title: "Erratum " + id }));
+for (const direction of ["ascending", "descending"]) {
+  checkOrder([...errata, book("article", "ABOUYANNIS")], shortNames("never", direction),
+             ["article", "a", "b"]);
+}
+
+const araujo = book("a", "Araujo");
+araujo.author[0]["non-dropping-particle"] = "de";
+const bach = book("b", "Bạch");
+for (const demote of ["sort-only", "display-and-sort"]) {
+  checkOrder([bach, araujo, book("plain", "Araujo")], shortNames(demote), ["plain", "a", "b"]);
+}
+checkOrder([araujo, bach], shortNames("never"), ["b", "a"]);
+
+const coauthors = [
+  ["Lee", "Lim"], ["Lê", "Nguyễn", "Dương"],
+  ["Lima", "Moraes", "Andrade", "Farias", "Silva"], ["Li", "Rodriguez-Fajardo", "Chen", "Forbes"],
+].map(names => ({ id: names[0], type: "book", title: names[0], author: names.map(family => ({ family })) }));
+checkOrder(coauthors, shortNames("sort-only"), ["Lê", "Lee", "Li", "Lima"]);
+
+for (const family of ["O'Neil", "O’Neil"]) {
+  const items = [book("oneil", family), book("ol", "Ol")];
+  for (const [citation, refs] of renderBoth(items, group(items), apa, "en-US")) {
+    assert.deepEqual(refs.c[1].map(entry => entry.c[0][0]), ["ref-ol", "ref-oneil"]);
+    assert.deepEqual(JSON.stringify(citation.c[0].c[1]).match(/Ol|O’Neil/g), ["Ol", "O’Neil"]);
+    assert.match(JSON.stringify(refs.c[1][1]), /O’Neil/);
+  }
+}
