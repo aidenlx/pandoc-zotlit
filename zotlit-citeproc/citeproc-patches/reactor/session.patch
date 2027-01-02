@@ -73,7 +73,7 @@ index ed47492..adeef8b 100644
 +replay :: CiteprocOutput a => Session a -> Int -> Citation a -> Maybe a
 +replay (Session style lang format memo) = replayOne format style lang memo
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index e0d3448..9e7f5dc 100644
+index b532a44..4b13574 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -4,9 +4,16 @@

@@ -331,4 +331,17 @@ locatorTerms =
   , "section"
   , "sub-verbo"
   , "verse"
-  , "volume" ]
+  , "volume"
+  , "act"
+  , "appendix"
+  , "article-locator"
+  , "canon"
+  , "elocation"
+  , "equation"
+  , "rule"
+  , "scene"
+  , "supplement"
+  , "table"
+  , "timestamp"
+  , "title"
+  , "title-locator" ]

@@ -99,8 +99,8 @@ https://github.com/jgm/citeproc/issues/208
 +
 +>>===== RESULT =====>>
 +<div class="csl-bib-body">
-+  <div class="csl-entry">Doe 2020a. First Book</div>
-+  <div class="csl-entry">Doe 2020b. Second Book</div>
++  <div class="csl-entry">Doe 2020a. Second Book</div>
++  <div class="csl-entry">Doe 2020b. First Book</div>
 +</div>
 +<<===== RESULT =====<<
 +
