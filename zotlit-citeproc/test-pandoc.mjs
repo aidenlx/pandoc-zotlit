@@ -316,3 +316,26 @@ for (const role of ["author", "guest"]) {
                      ["Nguyễn", "2021", "2025", "Nguyen", "2024"]);
   }
 }
+
+function citationText(block) {
+  return block.c[0].c[1].map(inline => inline.t === "Space" ? " " : inline.c).join("");
+}
+
+const narrative = { ...cite("k"), citationMode: { t: "AuthorInText" }, citationSuffix: [] };
+const plainHe = { ...figure, citationSuffix: [] };
+const zimmer = { ...cite("z"), citationSuffix: [] };
+for (const lang of ["de-DE", "zh-CN"]) {
+  const input = [para(narrative, figure), para(narrative, plainHe), para(narrative, zimmer, figure)];
+  for (const [withFigure, plain, triple] of renderBoth([...located, book("z", "Zimmer")], input, apa, lang)) {
+    assert.equal(citationText(withFigure), "Kuhn (2020; He, 2020, fig.\u00a02)");
+    assert.equal(citationText(plain), "Kuhn (2020; He, 2020)");
+    assert.equal(citationText(triple), "Kuhn (2020; He, 2020, fig.\u00a02; Zimmer, 2020)");
+  }
+}
+
+const film = { ...work(2019, [{ family: "Martin" }], "director"), type: "motion_picture" };
+const show = { ...work(2021, [{ family: "Martin" }]), type: "broadcast", director: [{ family: "Durand" }] };
+const bothRoles = creators.replace('variable="author"', 'variable="author director"');
+for (const [citation] of renderBoth([film, show], group([film, show]), bothRoles, "fr-FR")) {
+  assert.equal(citationText(citation), "Martin 2019; MartinDurand 2021");
+}

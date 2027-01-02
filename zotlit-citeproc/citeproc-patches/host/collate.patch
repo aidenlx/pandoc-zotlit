@@ -11,7 +11,7 @@ index 7631da1..e53dab3 100644
    if flag(icu)
       build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index d4f93ff..475cbc7 100644
+index 98fe0b4..e0d3448 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -23,7 +23,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
@@ -89,8 +89,8 @@ index d4f93ff..475cbc7 100644
    locale <- asks contextLocale
    let english = either (const mempty) id $
                    getLocale (Lang "en" Nothing (Just "US") [] [] [])
-@@ -269,14 +269,7 @@ sortCitationItems style citations = do
-       canGroup i1 i2 = sortable i1 && sortable i2
+@@ -275,14 +275,7 @@ sortCitationItems style citations = do
+       sortGroups items = groupBy canGroup items
    let sortItems citation' =
          citation'{ citationItems =
 -                      concatMap
@@ -102,10 +102,10 @@ index d4f93ff..475cbc7 100644
 -                            (fromMaybe [] $ M.lookup
 -                               (citationItemId item2) sortKeyMap)))
 +                      concatMap sortGroup
-                     $ groupBy canGroup
+                     $ sortGroups
                      $ citationItems citation' }
    return $ map sortItems citations
-@@ -1213,10 +1206,39 @@ groupSuccessive isAdjacent zs =
+@@ -1219,10 +1212,39 @@ groupSuccessive isAdjacent zs =
  -- Sorting
  --
 
@@ -146,7 +146,7 @@ index d4f93ff..475cbc7 100644
  evalSortKeys layout citeId =
    withRWST (\ctx st -> (ctx{ contextInSortKey = True
                             , contextNameFormat =
-@@ -1227,7 +1249,7 @@ evalSortKeys layout citeId =
+@@ -1233,7 +1255,7 @@ evalSortKeys layout citeId =
  evalSortKey :: CiteprocOutput a
              => ItemId
              -> SortKey a
@@ -155,7 +155,7 @@ index d4f93ff..475cbc7 100644
  evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
    macros <- asks contextMacros
    elts <- case M.lookup macroname macros of
-@@ -1235,13 +1257,15 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1241,13 +1263,15 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
              Just els -> pure els
    refmap <- gets stateRefMap
    case lookupReference citeId refmap of
@@ -174,7 +174,7 @@ index d4f93ff..475cbc7 100644
       where
        newContext oldContext s =
          (oldContext{ contextNameFormat = combineNameFormat
-@@ -1253,21 +1277,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1259,21 +1283,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
            })
  evalSortKey citeId (SortKeyVariable sortdir var) = do
    refmap <- gets stateRefMap
