@@ -304,7 +304,7 @@ newtype LocatorMap = LocatorMap { unLocatorMap :: M.Map Text Text }
 
 toLocatorMap :: Locale -> LocatorMap
 toLocatorMap locale =
-  LocatorMap $ foldr go mempty locatorTerms
+  LocatorMap $ M.delete "" $ foldr go mempty locatorTerms
  where
   go tname locmap =
     case M.lookup tname (localeTerms locale) of

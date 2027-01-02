@@ -332,6 +332,13 @@ for (const [label, short] of [["table", "tbl."], ["equation", "eq."]]) {
   }
 }
 
+const italic = [{ t: "RawInline", c: ["html", "<i>"] }, { t: "Str", c: "i" },
+                { t: "RawInline", c: ["html", "</i>"] }];
+const raw = para({ ...plainKuhn, citationSuffix: [{ t: "Str", c: "," }, { t: "Space" }, ...italic] });
+for (const [citation] of renderBoth(located, [raw], apa, "en-US")) {
+  assert.deepEqual(citation.c[0].c[1].slice(-4, -1), italic);
+}
+
 const byAuthorYear = apa.replace('<key macro="title"/>', "");
 const rivera = [book("X4KK3456", "Rivera"), book("X3SR2345", "Rivera")];
 for (const refs of [rivera, rivera.toReversed()]) {
