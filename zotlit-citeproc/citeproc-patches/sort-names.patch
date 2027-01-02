@@ -1,0 +1,42 @@
+--- a/src/Citeproc/Eval.hs
++++ b/src/Citeproc/Eval.hs
+@@ -2554,8 +2554,8 @@
+        , maybe False (idx - 1 >=) etAlThreshold
+          = name
+        | maybe False (idx - 1 >) etAlThreshold = NullOutput
+-       | inSortKey = name
+-       | idx == numnames
++       | inSortKey, nameForm nameFormat /= Just ShortName = name
++       | idx == numnames, not inSortKey
+          = formatted mempty{ formatPrefix =
+                        Just (beforeLastDelim <> fromMaybe "" mbAndDelim) }
+             [name]
+@@ -2814,8 +2814,11 @@
+   let given =
+         maybe NullOutput (givenFormatting . (:[]) . literal . initialize') $
+           nameGiven name
++  let familyText
++        | inSortKey = T.filter (\c -> c /= '\'' && c /= '’')
++        | otherwise = id
+   let family =
+-        maybe NullOutput (familyFormatting . (:[]) . literal) $
++        maybe NullOutput (familyFormatting . (:[]) . literal . familyText) $
+           nameFamily name
+   let suffix = maybe NullOutput literal $ nameSuffix name
+   let nameAsSort = case nameAsSortOrder nameFormat of
+@@ -2879,10 +2882,11 @@
+                         nonDroppingParticle <+>
+                         family <+>
+                         suffix ]
+-              ShortName ->
+-                      familyAffixes
+-                      [ nonDroppingParticle <+>
+-                        family ]
++              ShortName
++                | inSortKey, demoteNonDroppingParticle /= DemoteNever ->
++                      familyAffixes [ family <:> nonDroppingParticle ]
++                | otherwise ->
++                      familyAffixes [ nonDroppingParticle <+> family ]
+               CountName -> NullOutput
+        else
+          case fromMaybe LongName (nameForm nameFormat) of

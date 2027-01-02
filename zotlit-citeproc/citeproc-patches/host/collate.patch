@@ -11,7 +11,7 @@ index 7631da1..e53dab3 100644
    if flag(icu)
       build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 07d22b7..31e7877 100644
+index 189bed8..d250f32 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -22,7 +22,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
@@ -155,7 +155,7 @@ index 07d22b7..31e7877 100644
  evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
    macros <- asks contextMacros
    elts <- case M.lookup macroname macros of
-@@ -1230,13 +1252,13 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1230,13 +1252,15 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
              Just els -> pure els
    refmap <- gets stateRefMap
    case lookupReference citeId refmap of
@@ -168,11 +168,13 @@ index 07d22b7..31e7877 100644
                renderOutput defaultCiteprocOptions locale . grouped
                <$> withRWS newContext (eElements elts)
 -        return $ SortKeyValue sortdir (Just k)
-+        return $ TextKey sortdir k
++        return $ if T.null k
++                    then FixedKey $ SortKeyValue sortdir Nothing
++                    else TextKey sortdir k
       where
        newContext oldContext s =
          (oldContext{ contextNameFormat = combineNameFormat
-@@ -1248,21 +1270,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+@@ -1248,21 +1272,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
            })
  evalSortKey citeId (SortKeyVariable sortdir var) = do
    refmap <- gets stateRefMap
