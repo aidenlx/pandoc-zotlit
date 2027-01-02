@@ -27,8 +27,12 @@ new Intl.Collator(tag, {
 
 Use the same [host adapter](test-host.mjs) for both modules. For comparison,
 each module selects the request language, then the style's default locale,
-then `en-US`. Before comparison, the module lowercases each sort key with
-the item's language if present, or the comparison language otherwise.
+then `en-US`. For each bibliography and each sortable group of citations,
+the module takes the leading ASCII letters of each item's language in
+lowercase. If there are none, it uses the comparison language. If the group
+contains both Turkic (`tr`, `tur`, `az`, `aze`, `azj`) and other languages,
+it lowercases all sort keys with the comparison language. Otherwise, it
+lowercases each key with its item's language.
 Keep the comparison consistent for the life of the instance.
 
 - For [the CLI](test-pandoc.mjs) (`pandoc.wasm`), supply `host.collate` in

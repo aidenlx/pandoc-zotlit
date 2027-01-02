@@ -11,7 +11,7 @@ index 7631da1..e53dab3 100644
    if flag(icu)
       build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 07d22b7..584e3bf 100644
+index 07d22b7..31e7877 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -22,7 +22,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
@@ -50,68 +50,157 @@ index 07d22b7..584e3bf 100644
 
  initialState :: ReferenceMap a -> EvalState a
  initialState refmap =
-@@ -1212,18 +1216,25 @@ evalSortKeys :: CiteprocOutput a
+@@ -202,20 +206,16 @@ sortBibliography style refs citeOrderIds =
+   case styleBibliography style of
+     Nothing -> return []
+     Just biblayout -> do
+-      collate <- asks contextCollate
+       let refIds = map referenceId refs
+       bibSortKeyMap <- M.fromList
+                 <$> mapM (\citeId ->
+                             (citeId,) <$> evalSortKeys biblayout citeId)
+                          refIds
++      sortRefs <- sortByKeys id bibSortKeyMap
+       let sortedIds =
+             if null (layoutSortKeys biblayout)
+                then citeOrderIds
+-               else sortBy
+-                 (\x y -> collate
+-                            (fromMaybe [] $ M.lookup x bibSortKeyMap)
+-                            (fromMaybe [] $ M.lookup y bibSortKeyMap))
+-                      refIds
++               else sortRefs refIds
+       assignCitationNumbers $
+         case layoutSortKeys biblayout of
+           (SortKeyVariable Descending "citation-number":_)
+@@ -237,7 +237,6 @@ sortCitationItems :: CiteprocOutput a
+                   -> [Citation a]
+                   -> Eval a [Citation a]
+ sortCitationItems style citations = do
+-  collate <- asks contextCollate
+   let citeIds = Set.fromList $
+         concatMap (map citationItemId . citationItems) citations
+   sortKeyMap <-
+@@ -246,6 +245,7 @@ sortCitationItems style citations = do
+               return $ M.insert citeId sk m)
+            M.empty
+            citeIds
++  sortGroup <- sortByKeys citationItemId sortKeyMap
+   let canGroup i1 i2
+        =   isNothing (citationItemSuffix i1) &&
+            isNothing (citationItemPrefix i2) &&
+@@ -253,14 +253,7 @@ sortCitationItems style citations = do
+            isNothing (citationItemPrefix i1)
+   let sortItems citation' =
+         citation'{ citationItems =
+-                      concatMap
+-                       (sortBy
+-                         (\item1 item2 ->
+-                           collate
+-                            (fromMaybe [] $ M.lookup
+-                               (citationItemId item1) sortKeyMap)
+-                            (fromMaybe [] $ M.lookup
+-                               (citationItemId item2) sortKeyMap)))
++                      concatMap sortGroup
+                     $ groupBy canGroup
+                     $ citationItems citation' }
+   return $ map sortItems citations
+@@ -1208,10 +1201,39 @@ groupSuccessive isAdjacent zs =
+ -- Sorting
+ --
+
++data RawSortKey = TextKey SortDirection Text | FixedKey SortKeyValue
++  deriving (Show)
++
++sortByKeys :: CiteprocOutput a
++           => (b -> ItemId)
++           -> M.Map ItemId [RawSortKey]
++           -> Eval a ([b] -> [b])
++sortByKeys itemId raw = do
++  refs <- gets stateRefMap
++  fallback <- asks contextSortLanguage
++  collate <- asks contextCollate
++  let language iid =
++        let ref = lookupReference iid refs
++            value = fromMaybe "" (ref >>= lookupVariable "language" >>= valToText)
++            primary = T.takeWhile (\c -> isAscii c && isLetter c) value
++        in if T.null primary then fallback else T.toLower primary
++      prepare _ (FixedKey key) = key
++      prepare lang (TextKey dir t) =
++        SortKeyValue dir (Just (normalizeSortKey (Unicode.lowerSortKey lang t)))
++      sortGroup xs =
++        let items = [(x, language (itemId x)) | x <- xs]
++            turkic = Unicode.isTurkic . snd
++            mixed = any turkic items && any (not . turkic) items
++            keys x lang = map (prepare (if mixed then fallback else lang))
++                              (M.findWithDefault [] (itemId x) raw)
++        in map snd $ sortBy (\(a,_) (b,_) -> collate a b)
++                     [(keys x lang, x) | (x, lang) <- items]
++  return sortGroup
++
+ evalSortKeys :: CiteprocOutput a
               => Layout a
               -> ItemId
-              -> Eval a [SortKeyValue]
--evalSortKeys layout citeId =
-+evalSortKeys layout citeId = do
-+  ref <- gets (lookupReference citeId . stateRefMap)
-+  fallback <- asks contextSortLanguage
-+  let language = fromMaybe "" (ref >>= lookupVariable "language" >>= valToText)
-+      primary = T.takeWhile (\c -> isAscii c && isLetter c) language
-+      lang = if T.null primary then fallback else T.toLower primary
-+      normalize = normalizeSortKey . Unicode.lowerSortKey lang
+-             -> Eval a [SortKeyValue]
++             -> Eval a [RawSortKey]
+ evalSortKeys layout citeId =
    withRWST (\ctx st -> (ctx{ contextInSortKey = True
                             , contextNameFormat =
-                                layoutNameFormat (layoutOptions layout)
-                             }, st)) $
--    mapM (evalSortKey citeId) (layoutSortKeys layout)
-+    mapM (evalSortKey normalize citeId) (layoutSortKeys layout)
-
+@@ -1222,7 +1244,7 @@ evalSortKeys layout citeId =
  evalSortKey :: CiteprocOutput a
--            => ItemId
-+            => (Text -> [Text])
-+            -> ItemId
+             => ItemId
              -> SortKey a
-             -> Eval a SortKeyValue
--evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
-+evalSortKey normalize citeId (SortKeyMacro sortdir nameformat macroname) = do
+-            -> Eval a SortKeyValue
++            -> Eval a RawSortKey
+ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
    macros <- asks contextMacros
    elts <- case M.lookup macroname macros of
-             Nothing -> [] <$ warn ("undefined macro " <> macroname)
-@@ -1233,7 +1244,7 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
-     Nothing  -> return $ SortKeyValue sortdir Nothing
+@@ -1230,13 +1252,13 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
+             Just els -> pure els
+   refmap <- gets stateRefMap
+   case lookupReference citeId refmap of
+-    Nothing  -> return $ SortKeyValue sortdir Nothing
++    Nothing  -> return $ FixedKey $ SortKeyValue sortdir Nothing
      Just ref -> do
          locale <- asks contextLocale
 -        k <- normalizeSortKey . toText .
-+        k <- normalize . toText .
++        k <- toText .
                renderOutput defaultCiteprocOptions locale . grouped
                <$> withRWS newContext (eElements elts)
-         return $ SortKeyValue sortdir (Just k)
-@@ -1246,23 +1257,22 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
-               M.lookup "language" (referenceVariables ref) >>=
-                  valToText >>= eitherToMaybe . parseLang
+-        return $ SortKeyValue sortdir (Just k)
++        return $ TextKey sortdir k
+      where
+       newContext oldContext s =
+         (oldContext{ contextNameFormat = combineNameFormat
+@@ -1248,21 +1270,20 @@ evalSortKey citeId (SortKeyMacro sortdir nameformat macroname) = do
            })
--evalSortKey citeId (SortKeyVariable sortdir var) = do
-+evalSortKey normalize citeId (SortKeyVariable sortdir var) = do
+ evalSortKey citeId (SortKeyVariable sortdir var) = do
    refmap <- gets stateRefMap
-   SortKeyValue sortdir <$>
-     case lookupReference citeId refmap >>= lookupVariable var of
-       Nothing           -> return Nothing
+-  SortKeyValue sortdir <$>
+-    case lookupReference citeId refmap >>= lookupVariable var of
+-      Nothing           -> return Nothing
 -      Just (TextVal t)  -> return $ Just $ normalizeSortKey t
-+      Just (TextVal t)  -> return $ Just $ normalize t
-       Just (NumVal  i)  -> return $ Just [T.pack $ printf "%09d" i]
+-      Just (NumVal  i)  -> return $ Just [T.pack $ printf "%09d" i]
 -      Just (FancyVal x) -> return $ Just $ normalizeSortKey $ toText x
-+      Just (FancyVal x) -> return $ Just $ normalize $ toText x
-       Just (NamesVal ns) ->
+-      Just (NamesVal ns) ->
 -        Just . normalizeSortKey . mconcat . intersperse "," . map T.unwords
-+        Just . normalize . mconcat . intersperse "," . map T.unwords
-              <$> mapM getNamePartSortOrder ns
-       Just (DateVal d)  -> return $ Just [T.toLower $ dateToText d]
-       Just SubstitutedVal -> return Nothing
-
+-             <$> mapM getNamePartSortOrder ns
+-      Just (DateVal d)  -> return $ Just [T.toLower $ dateToText d]
+-      Just SubstitutedVal -> return Nothing
+-
 --- Note: we do a case-insensitive sort (using toCaseFold):
++  let fixed = return . FixedKey . SortKeyValue sortdir
++  case lookupReference citeId refmap >>= lookupVariable var of
++    Nothing           -> fixed Nothing
++    Just (TextVal t)  -> return $ TextKey sortdir t
++    Just (NumVal  i)  -> fixed $ Just [T.pack $ printf "%09d" i]
++    Just (FancyVal x) -> return $ TextKey sortdir $ toText x
++    Just (NamesVal ns) ->
++      TextKey sortdir . T.intercalate "," . map T.unwords
++           <$> mapM getNamePartSortOrder ns
++    Just (DateVal d)  -> fixed $ Just [T.toLower $ dateToText d]
++    Just SubstitutedVal -> fixed Nothing
++
  normalizeSortKey :: Text -> [Text]
 -normalizeSortKey = filter (not . T.null) . T.split isWordSep . T.toCaseFold
 +normalizeSortKey = filter (not . T.null) . T.split isWordSep
@@ -119,18 +208,19 @@ index 07d22b7..584e3bf 100644
    isWordSep c = isSpace c || c == '\'' || c == '’' || c == ',' ||
                  c == 'ʾ' || c == 'ʿ' -- ayn/hamza in transliterated arabic
 diff --git a/src/Citeproc/Unicode.hs b/src/Citeproc/Unicode.hs
-index 70d19bb..c895290 100644
+index 70d19bb..0768251 100644
 --- a/src/Citeproc/Unicode.hs
 +++ b/src/Citeproc/Unicode.hs
-@@ -7,6 +7,7 @@ module Citeproc.Unicode
+@@ -7,6 +7,8 @@ module Citeproc.Unicode
      lookupLang,
      toUpper,
      toLower,
++    isTurkic,
 +    lowerSortKey,
      comp
    )
  where
-@@ -15,11 +16,16 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
+@@ -15,11 +17,16 @@ import Text.Collate.Lang (Lang(..), parseLang, renderLang, lookupLang)
  import qualified Data.Text.ICU as ICU
  import qualified Data.Text.ICU.Collate as ICUC
  #else
@@ -149,15 +239,18 @@ index 70d19bb..c895290 100644
 
  #ifdef MIN_VERSION_text_icu
  toICULocale :: Maybe Lang -> ICU.LocaleName
-@@ -55,6 +61,46 @@ toLower mblang = T.toLower .
+@@ -55,6 +62,49 @@ toLower mblang = T.toLower .
      _         -> id
  #endif
 
++isTurkic :: Text -> Bool
++isTurkic lang = lang `elem` ["tr", "tur", "az", "aze", "azj"]
++
 +lowerSortKey :: Text -> Text -> Text
 +lowerSortKey lang = T.toLower . tailor . finalSigma
 + where
 +  tailor
-+    | lang `elem` ["tr", "tur", "az", "aze", "azj"] = T.pack . turkic . T.unpack
++    | isTurkic lang = T.pack . turkic . T.unpack
 +    | lang `elem` ["lt", "lit"] = T.pack . lithuanian . T.unpack
 +    | otherwise = id
 +  turkic [] = []
@@ -196,7 +289,7 @@ index 70d19bb..c895290 100644
  comp :: Maybe Lang -> Text -> Text -> Ordering
  #ifdef MIN_VERSION_text_icu
  comp mblang = ICU.collate collator
-@@ -64,12 +110,16 @@ comp mblang = ICU.collate collator
+@@ -64,12 +114,16 @@ comp mblang = ICU.collate collator
            Just "noignore" -> ICUC.NonIgnorable
            _ -> ICUC.Shifted
  #else

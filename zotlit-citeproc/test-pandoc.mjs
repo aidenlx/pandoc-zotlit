@@ -111,6 +111,19 @@ for (const items of [pair, pair.toReversed()]) {
   checkNames(items.map(b => ({ ...b, language: "tr" })), apa, "tr-TR", ["Işık", "İnce"]);
 }
 
+for (const [first, second] of [pair, pair.toReversed()]) {
+  const mixed = [{ ...first, language: "tr" }, { ...second, language: "en" }];
+  for (const items of [mixed, mixed.toReversed()]) {
+    checkNames(items, apa, "tr-TR", ["Işık", "İnce"]);
+    assert.ok(sortKeys.has("ince"));
+  }
+}
+
+const inci = ["İnci", "Inci"].map(name => book(name, name));
+for (const items of [inci, inci.toReversed()]) {
+  checkNames(items, apa, "tr-TR", ["Inci", "İnci"]);
+}
+
 for (const lang of ["en-US", "de-DE"]) {
   for (const [titles, order, years] of [
     [["izmir", "ışık"], ["izmir", "ışık"], ["2020a", "2020b"]],
@@ -125,14 +138,61 @@ for (const lang of ["en-US", "de-DE"]) {
   }
 }
 
+function permutations([a, b, c]) {
+  return [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+}
+
 const byTitle = apa.replace(/<sort>[\s\S]*?<\/sort>/g, '<sort><key variable="title"/></sort>');
+const titles = ["İnce", "Ítalo", "Ivy"];
+const works = titles.map((title, i) => ({ ...book(title, title), title, language: i ? "it" : "de" }));
+for (const items of permutations(works)) {
+  checkNames(items, byTitle, "tr-TR", titles);
+}
+
+const marmara = [
+  ["Almeida", "es"], ["Pizzati"], ["Heider", "es"], ["Soares", "pt"], ["Temponi", "pt"],
+  ["Wolff", "de"], ["Temponi", "pt"], ["Araujo", "pt"], ["Araujo", "pt"], ["Zech", "en"],
+  ["Madruga", "pt"], ["Rached", "pt"], ["Higuera", "ja"], ["Jaldin", "pt"], ["Oluwole"],
+  ["Maldonado", "pt"], ["Chang", "en"], ["Brands", "en"], ["Abdala"], ["Moore", "fr"],
+  ["Inail", "it"], ["Oolbekkink-Marchand", "nl"], ["Souza"], ["Bilbao", "es"], ["Dijk", "nl"],
+  ["COELHO", "en"], ["Dekker", "nl"], ["Melo", "pt"], ["Hanna", "pt"], ["REHBINDER", "fr"],
+  ["Santos", "en"], ["Gómez", "es"], ["Rafael-González", "es"], ["Sousa", "pt"], ["Saraiva", "pt"],
+  ["Aps", "en"], ["Brandão", "pt"], ["Schäfer", "de"], ["IFLA", "zh"], ["Rumi", "it"],
+  ["Pan"], ["Koffeman", "nl"], ["Araújo", "pt"], ["Santos", "pt"], ["Café", "en"],
+  ["Filho"], ["Leersum", "nl"], ["Iotti"], ["Lozada-Requena", "en"], ["Mota", "en"],
+].map(([name, language], i) => ({ ...book(String(i), name), language }));
+const slots = [20, 38, 47];
+const trio = slots.map(i => marmara[i]);
+const trioIds = ["ref-38", "ref-20", "ref-47"];
+function checkTrio(refs) {
+  for (const [citation, bibliography] of renderBoth(refs, group(refs), turkish)) {
+    const ids = bibliography.c[1].map(entry => entry.c[0][0]);
+    assert.deepEqual(ids.filter(id => trioIds.includes(id)), trioIds);
+    assert.deepEqual(JSON.stringify(citation.c[0].c[1]).match(/IFLA|Inail|Iotti/g),
+                     ["IFLA", "Inail", "Iotti"]);
+  }
+}
+
+for (const items of permutations(trio)) {
+  checkTrio(items);
+  const list = marmara.slice();
+  slots.forEach((slot, i) => { list[slot] = items[i]; });
+  checkTrio(list);
+}
+
+for (const language of ["TR", "tur", "az", "aze", "azj"]) {
+  const items = [{ ...book("a", "Smith"), language, title: "I" }, book("b", "Jones")];
+  renderBoth(items, group(items), byTitle, "en-US");
+  assert.ok(sortKeys.has("i"), language + " with an English work");
+}
+
 for (const [language, title] of [
   ["tr-TR", "IİI\u0307I\u0323\u0307"],
   ["az", "IİI\u0301\u0307"],
   ["lt", "ÌÍĨI\u0301J\u0300Į\u0303"],
   ["el", "ΟΣ-ΣΟΣ"],
 ]) {
-  const items = [{ ...book("a", "Smith"), language, title }, book("b", "Jones")];
+  const items = [{ ...book("a", "Smith"), language, title }, { ...book("b", "Jones"), language }];
   renderBoth(items, group(items), byTitle, "en-US");
   const key = title.toLocaleLowerCase(language);
   assert.ok(sortKeys.has(key), language + " expected " + key);

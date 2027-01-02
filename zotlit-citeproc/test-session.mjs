@@ -29,6 +29,24 @@ for (const mode of [1, 2]) {
   assert.equal(blocks[1].c[1][0].c[0][0], "ref-a");
 }
 
+const english = ["Işık", "İnce"].map(name => ({ ...book(name, name), language: "en" }));
+const turkish = { ...book("z", "Zorlu"), language: "tr" };
+const group = refs => para(...refs.map(({ id }) => ({ ...cite(id), citationSuffix: [] })));
+const pair = group(english);
+const mixed = group([...english, turkish]);
+call("openSession", [pair, pair], english, apa, "tr-TR");
+const displayed = [];
+function checkEdit(edits, block, order) {
+  for (const [index, value] of edits) displayed[index] = value;
+  const full = call("renderCitations", [pair, block], [...english, turkish], apa, "tr-TR", 0);
+  assert.deepEqual(displayed, full.blocks.map(b => b.c[0].c[1]));
+  assert.deepEqual(JSON.stringify(displayed[0]).match(/İnce|Işık/g), ["İnce", "Işık"]);
+  assert.deepEqual(JSON.stringify(displayed[1]).match(/İnce|Işık|Zorlu/g), order);
+}
+checkEdit(call("editSession", 0, 0, undefined, undefined, 0), pair, ["İnce", "Işık"]);
+checkEdit(call("editSession", 1, 1, [mixed], [turkish], 0), mixed, ["Işık", "İnce", "Zorlu"]);
+checkEdit(call("editSession", 1, 1, [pair], undefined, 0), pair, ["İnce", "Işık"]);
+
 let seed = 914203;
 function random(limit) {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
