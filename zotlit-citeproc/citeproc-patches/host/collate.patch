@@ -11,7 +11,7 @@ index 7631da1..e53dab3 100644
    if flag(icu)
       build-depends:    text-icu >= 0.7.1.0
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 98fe0b4..e0d3448 100644
+index 727c77b..b532a44 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -23,7 +23,7 @@ import Data.List (find, intersperse, sortBy, sortOn, groupBy, foldl', transpose,
@@ -68,8 +68,8 @@ index 98fe0b4..e0d3448 100644
 -                 (\x y -> collate
 -                            (fromMaybe [] $ M.lookup x bibSortKeyMap)
 -                            (fromMaybe [] $ M.lookup y bibSortKeyMap))
--                      refIds
-+               else sortRefs refIds
+-                      citeOrderIds
++               else sortRefs citeOrderIds
        assignCitationNumbers $
          case layoutSortKeys biblayout of
            (SortKeyVariable Descending "citation-number":_)

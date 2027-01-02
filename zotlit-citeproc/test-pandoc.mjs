@@ -321,6 +321,44 @@ function citationText(block) {
   return block.c[0].c[1].map(inline => inline.t === "Space" ? " " : inline.c).join("");
 }
 
+const plainKuhn = { ...cite("k"), citationSuffix: [] };
+for (const [label, short] of [["table", "tbl."], ["equation", "eq."]]) {
+  const input = [para(plainKuhn, cite("h", 2, label))];
+  for (const [citation] of renderBoth(located, input, apa, "de-DE")) {
+    assert.equal(citationText(citation), "(He, 2020, " + short + " 2; Kuhn, 2020)");
+  }
+  for (const [citation] of renderBoth(located, input, apa, "zh-CN")) {
+    assert.equal(citationText(citation), "(He, 2020, " + label + "\u00a02; Kuhn, 2020)");
+  }
+}
+
+const italic = [{ t: "RawInline", c: ["html", "<i>"] }, { t: "Str", c: "i" },
+                { t: "RawInline", c: ["html", "</i>"] }];
+const raw = para({ ...plainKuhn, citationSuffix: [{ t: "Str", c: "," }, { t: "Space" }, ...italic] });
+for (const [citation] of renderBoth(located, [raw], apa, "en-US")) {
+  assert.deepEqual(citation.c[0].c[1].slice(-4, -1), italic);
+}
+
+const byAuthorYear = apa.replace('<key macro="title"/>', "");
+const rivera = [book("X4KK3456", "Rivera"), book("X3SR2345", "Rivera")];
+for (const refs of [rivera, rivera.toReversed()]) {
+  const [second, first] = refs.map(({ id }) => para({ ...cite(id), citationSuffix: [] }));
+  for (const [a, b, list] of renderBoth(refs, [first, second], byAuthorYear, "en-US")) {
+    assert.equal(citationText(a), "(Rivera, 2020a)");
+    assert.equal(citationText(b), "(Rivera, 2020b)");
+    assert.deepEqual(list.c[1].map(entry => entry.c[0][0]),
+                     ["ref-" + refs[1].id, "ref-" + refs[0].id]);
+    assert.match(JSON.stringify(list.c[1][0]), /2020a/);
+    assert.match(JSON.stringify(list.c[1][1]), /2020b/);
+  }
+  call("openSession", [first, second, first], refs, byAuthorYear, "en-US");
+  const held = [];
+  for (const [i, value] of call("editSession", 0, 0, undefined, undefined, 0)) held[i] = value;
+  for (const [i, value] of call("editSession", 0, 1, [second], undefined, 0)) held[i] = value;
+  const full = call("renderCitations", [second, second, first], refs, byAuthorYear, "en-US", 0);
+  assert.deepEqual(held, full.blocks.map(block => block.c[0].c[1]));
+}
+
 const narrative = { ...cite("k"), citationMode: { t: "AuthorInText" }, citationSuffix: [] };
 const plainHe = { ...figure, citationSuffix: [] };
 const zimmer = { ...cite("z"), citationSuffix: [] };

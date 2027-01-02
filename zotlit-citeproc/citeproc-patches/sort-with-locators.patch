@@ -1,5 +1,5 @@
 diff --git a/src/Citeproc/Eval.hs b/src/Citeproc/Eval.hs
-index 189bed8cf..98fe0b4d6 100644
+index 189bed8cf..727c77b9f 100644
 --- a/src/Citeproc/Eval.hs
 +++ b/src/Citeproc/Eval.hs
 @@ -8,6 +8,7 @@ module Citeproc.Eval
@@ -20,6 +20,15 @@ index 189bed8cf..98fe0b4d6 100644
    bs <- evalBibliography style bibIds
    return (cs', bs)
 
+@@ -215,7 +217,7 @@ sortBibliography style refs citeOrderIds =
+                  (\x y -> collate
+                             (fromMaybe [] $ M.lookup x bibSortKeyMap)
+                             (fromMaybe [] $ M.lookup y bibSortKeyMap))
+-                      refIds
++                      citeOrderIds
+       assignCitationNumbers $
+         case layoutSortKeys biblayout of
+           (SortKeyVariable Descending "citation-number":_)
 @@ -230,7 +232,7 @@ sortBibliography style refs citeOrderIds =
  -- this can make a hash out of prefixes and suffixes.
  -- See e.g. pandoc-citeproc issue #292.
@@ -44,9 +53,9 @@ index 189bed8cf..98fe0b4d6 100644
 +      labels = Set.fromList
 +        [ T.toCaseFold label
 +        | loc <- [locale, english]
-+        , term <- ["book", "chapter", "column", "figure", "folio", "issue",
-+                   "line", "note", "opus", "page", "number-of-pages",
-+                   "paragraph", "part", "section", "sub-verbo", "verse", "volume"]
++        , term <- T.words "act appendix article-locator book canon chapter column elocation equation \
++                          \figure folio issue line note opus page number-of-pages paragraph part rule \
++                          \scene section sub-verbo supplement table timestamp title title-locator verse volume"
 +        , (_, label) <- M.findWithDefault [] term (localeTerms loc) ]
 +      locatorOnly affix =
 +        let t = T.strip $ T.dropWhile (== ',') $ T.strip $ toText affix
